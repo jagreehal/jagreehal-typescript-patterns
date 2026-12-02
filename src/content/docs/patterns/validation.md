@@ -185,7 +185,7 @@ That `string` means "any sequence of characters", and the type gives you no guar
 
 ```typescript
 const EmailSchema = z.string().email().brand<'Email'>();
-type Email = z.infer<typeof EmailSchema>;  // string & { __brand: 'Email' }
+type Email = z.infer<typeof EmailSchema>;  // string & z.$brand<'Email'>
 
 const UserIdSchema = z.string().uuid().brand<'UserId'>();
 type UserId = z.infer<typeof UserIdSchema>;
@@ -223,14 +223,14 @@ class Money {
   static create(
     amount: number,
     currency: string
-  ): Result<Money, 'INVALID_AMOUNT' | 'INVALID_CURRENCY'> {
-    if (amount < 0) return err('INVALID_AMOUNT');
-    if (!VALID_CURRENCIES.has(currency)) return err('INVALID_CURRENCY');
+  ): Result<Money, { type: 'INVALID_AMOUNT' } | { type: 'INVALID_CURRENCY' }> {
+    if (amount < 0) return err({ type: 'INVALID_AMOUNT' });
+    if (!VALID_CURRENCIES.has(currency)) return err({ type: 'INVALID_CURRENCY' });
     return ok(new Money(amount, currency));
   }
 
-  add(other: Money): Result<Money, 'CURRENCY_MISMATCH'> {
-    if (this.currency !== other.currency) return err('CURRENCY_MISMATCH');
+  add(other: Money): Result<Money, { type: 'CURRENCY_MISMATCH' }> {
+    if (this.currency !== other.currency) return err({ type: 'CURRENCY_MISMATCH' });
     return ok(new Money(this.amount + other.amount, this.currency));
   }
 }
@@ -282,9 +282,9 @@ An email can be well-formed but already taken. An amount can be positive but exc
 async function validateNewUser(
   args: { email: Email },  // Branded type - format already valid
   deps: { db: Database }
-): Promise<Result<void, 'EMAIL_EXISTS'>> {
+): Promise<Result<void, { type: 'EMAIL_EXISTS' }>> {
   const existing = await deps.db.findUserByEmail(args.email);
-  if (existing) return err('EMAIL_EXISTS');
+  if (existing) return err({ type: 'EMAIL_EXISTS' });
   return ok(undefined);
 }
 ```
@@ -292,24 +292,27 @@ async function validateNewUser(
 ### Domain Validation in Business Functions
 
 ```typescript
-type TransferError = 'INSUFFICIENT_FUNDS' | 'ACCOUNT_FROZEN' | 'SAME_ACCOUNT';
+type TransferError =
+  | { type: 'INSUFFICIENT_FUNDS' }
+  | { type: 'ACCOUNT_FROZEN' }
+  | { type: 'SAME_ACCOUNT' };
 
 async function validateTransfer(
   args: { from: AccountId; to: AccountId; amount: PositiveAmount },
   deps: { db: Database }
 ): Promise<Result<ValidatedTransfer, TransferError>> {
   if (args.from === args.to) {
-    return err('SAME_ACCOUNT');
+    return err({ type: 'SAME_ACCOUNT' });
   }
 
   const account = await deps.db.getAccount(args.from);
 
   if (account.frozen) {
-    return err('ACCOUNT_FROZEN');
+    return err({ type: 'ACCOUNT_FROZEN' });
   }
 
   if (account.balance < args.amount) {
-    return err('INSUFFICIENT_FUNDS');
+    return err({ type: 'INSUFFICIENT_FUNDS' });
   }
 
   return ok({ ...args, sourceAccount: account });
@@ -421,8 +424,68 @@ These assertions are:
 | CLI arguments     | Zod at entrypoint                               |
 | Database result   | Trust if you control writes and have migrations |
 | Internal function | Trust invariant types                           |
-| Third-party API   | Parse with Zod                                  |
+| Third-party API   | Parse and translate in its adapter              |
 | Config values     | Validate at startup                             |
+
+## Third-Party Responses Are Input Too
+
+A provider's response crosses the same boundary as a request body, in the other direction. Its shape changes when the provider ships, not when you do, and its vocabulary (`card_error`, `decline_code`, `requires_action`) is theirs. Put one adapter between the provider and your code: an anti-corruption layer. It parses the response, translates it into your types and your errors, and is the only file that knows the provider exists.
+
+```typescript
+import { z } from 'zod';
+import { ok, err, type AsyncResult } from 'awaitly';
+
+// Only the fields we read: the provider can add fields without breaking us
+const StripeCharge = z.object({
+  id: z.string(),
+  amount: z.number().int(),
+  status: z.enum(['succeeded', 'pending', 'failed']),
+});
+const StripeCardError = z.object({
+  error: z.object({ type: z.literal('card_error'), decline_code: z.string().optional() }),
+});
+
+// Our vocabulary. Nothing past this file knows what a Stripe charge looks like.
+export type Payment = { paymentId: string; amountPence: number; settled: boolean };
+export type PaymentError =
+  | { type: 'PAYMENT_DECLINED'; reason: 'INSUFFICIENT_FUNDS' | 'CARD_DECLINED' }
+  | { type: 'PAYMENT_UNAVAILABLE'; retryable: boolean };
+
+export async function chargeCard(
+  args: { cardToken: string; amountPence: number },
+  deps: { stripe: { post(path: string, body: object): Promise<{ status: number; body: unknown }> } },
+): AsyncResult<Payment, PaymentError> {
+  let res: { status: number; body: unknown };
+  try {
+    res = await deps.stripe.post('/v1/charges', { source: args.cardToken, amount: args.amountPence, currency: 'gbp' });
+  } catch {
+    return err({ type: 'PAYMENT_UNAVAILABLE', retryable: true }); // network: try again
+  }
+
+  if (res.status === 200) {
+    const charge = StripeCharge.safeParse(res.body);
+    // A 200 we can't read is a contract change: fail loudly, don't guess
+    if (!charge.success) return err({ type: 'PAYMENT_UNAVAILABLE', retryable: false });
+    if (charge.data.status === 'failed') return err({ type: 'PAYMENT_DECLINED', reason: 'CARD_DECLINED' });
+    return ok({ paymentId: charge.data.id, amountPence: charge.data.amount, settled: charge.data.status === 'succeeded' });
+  }
+
+  const declined = StripeCardError.safeParse(res.body);
+  if (res.status === 402 && declined.success) {
+    const reason = declined.data.error.decline_code === 'insufficient_funds' ? 'INSUFFICIENT_FUNDS' : 'CARD_DECLINED';
+    return err({ type: 'PAYMENT_DECLINED', reason });
+  }
+  return err({ type: 'PAYMENT_UNAVAILABLE', retryable: res.status === 429 || res.status >= 500 });
+}
+```
+
+Business code calls `chargeCard` and branches on `PAYMENT_DECLINED` or `PAYMENT_UNAVAILABLE`. When you switch providers, or the provider renames a field, one file changes.
+
+- **Parse only what you read.** A schema of the fields you use survives the provider adding fields. Don't mirror their whole type.
+- **A response you can't parse is a failure, not a guess.** Treat it like a 500 from them: a typed error the caller reports, and a log line that tells you their contract changed.
+- **Translate errors where they arrive.** Provider codes become your error union in the adapter (see [mapError](../errors#2-maperror-translate-errors-at-seams) for the same move between your own layers). Decide here what is retryable, so [resilience](../resilience) wrappers don't have to know about HTTP 429.
+- **Return your names.** `paymentId`, `amountPence`, `settled`: the provider's names stop at the adapter, so does its idea of what a "status" is.
+- **Test at two levels.** Test the adapter against the provider's real responses with MSW or nock (see [Third-Party Doubles](../third-party-doubles)), including a decline and a response that doesn't parse. Test business code with a stub of `chargeCard`, which never needs a Stripe fixture.
 
 ---
 
@@ -481,13 +544,13 @@ type CreateOrderInput = z.infer<typeof CreateOrderSchema>;
 async function validateOrder(
   args: CreateOrderInput,
   deps: ValidateDeps
-): Promise<Result<ValidatedOrder, 'CUSTOMER_NOT_FOUND' | 'ITEM_OUT_OF_STOCK'>> {
+): Promise<Result<ValidatedOrder, { type: 'CUSTOMER_NOT_FOUND' } | { type: 'ITEM_OUT_OF_STOCK' }>> {
   const customer = await deps.db.getCustomer(args.customerId);
-  if (!customer) return err('CUSTOMER_NOT_FOUND');
+  if (!customer) return err({ type: 'CUSTOMER_NOT_FOUND' });
 
   for (const item of args.items) {
     const stock = await deps.inventory.check(item.productId);
-    if (stock < item.quantity) return err('ITEM_OUT_OF_STOCK');
+    if (stock < item.quantity) return err({ type: 'ITEM_OUT_OF_STOCK' });
   }
 
   return ok({ ...args, customer });
@@ -584,14 +647,14 @@ Until then, prefer safety.
 
 **`unknown` past the boundary.** A function deep in the domain takes `input: unknown` and branches on `typeof input === 'string'`. That check tells you the bytes are a string. It does not tell you they are an `Email`. `unknown` belongs in two places, the argument to `safeParse` and an error's `cause`. Anywhere else, someone skipped the parsing and pushed it inward. A linter can hold this line for you; see the [Oxlint chapter](../lint#lint-for-discarded-evidence).
 
-**Silent coercion.** Zod's `.coerce` converts `"abc"` to `NaN` for numbers. Add a refinement to catch invalid inputs.
+**Silent coercion.** Zod's `.coerce` runs `Number(input)` first, so `""`, `" "` and `null` all become `0` and pass. (`"abc"` becomes `NaN`, which `z.number()` already rejects.) Reject blank input before coercing.
 
 ```typescript
-// Dangerous - "abc" becomes NaN silently
+// Dangerous - "" and null become 0 silently
 z.coerce.number()
 
-// Safe - explicit failure on non-finite values
-z.coerce.number().refine(Number.isFinite, 'Must be a valid number')
+// Safe - blank input fails before it is coerced
+z.string().trim().min(1).pipe(z.coerce.number())
 ```
 
 ---
@@ -606,6 +669,7 @@ z.coerce.number().refine(Number.isFinite, 'Must be a valid number')
 | Should `fn(args, deps)` validate args?     | Trust invariant types; assert for critical paths  |
 | What HTTP status for bad shape?            | 400                                               |
 | What HTTP status for failed business rule? | 422                                               |
+| Where do provider responses become mine?   | In one adapter per provider: parse and translate  |
 
 **The pattern:**
 
@@ -631,7 +695,7 @@ We've established where validation belongs. Parse at boundaries, construct invar
 But look at that `validateTransfer` function:
 
 ```typescript
-return err('INSUFFICIENT_FUNDS');
+return err({ type: 'INSUFFICIENT_FUNDS' });
 ```
 
 It returns an error instead of throwing. Why? And how do we compose these `Result` types without drowning in `if (!result.ok)` checks?

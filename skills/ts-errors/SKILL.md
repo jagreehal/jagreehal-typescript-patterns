@@ -23,14 +23,14 @@ An operation that can fail returns `AsyncResult<T, E>`: either `ok(value)` or `e
 ```typescript
 import { ok, err, type AsyncResult } from 'awaitly';
 
-const divide = async (a: number, b: number): AsyncResult<number, 'DIVIDE_BY_ZERO'> =>
-  b === 0 ? err('DIVIDE_BY_ZERO') : ok(a / b);
+const divide = async (a: number, b: number): AsyncResult<number, { type: 'DIVIDE_BY_ZERO' }> =>
+  b === 0 ? err({ type: 'DIVIDE_BY_ZERO' }) : ok(a / b);
 
 const result = await divide(10, 2);
 if (result.ok) {
   result.value; // number
 } else {
-  result.error; // 'DIVIDE_BY_ZERO' -- the only possible error
+  result.error.type; // 'DIVIDE_BY_ZERO' -- the only possible error
 }
 ```
 
@@ -59,28 +59,28 @@ Pass your operations first. The callback gets an object with the same keys; each
 ```typescript
 import { run, ok, err, type AsyncResult } from 'awaitly';
 
-const getUser = async (id: string): AsyncResult<User, 'NOT_FOUND'> =>
-  id === '1' ? ok({ id: '1', name: 'Alice' }) : err('NOT_FOUND');
+const getUser = async (id: string): AsyncResult<User, { type: 'NOT_FOUND' }> =>
+  id === '1' ? ok({ id: '1', name: 'Alice' }) : err({ type: 'NOT_FOUND' });
 
-const getOrders = async (userId: string): AsyncResult<Order[], 'FETCH_ERROR'> =>
+const getOrders = async (userId: string): AsyncResult<Order[], { type: 'FETCH_ERROR' }> =>
   ok([{ id: 1, total: 99.99 }]);
 
 const result = await run({ getUser, getOrders }, async (s) => {
   const user = await s.getUser('1');          // User, not Result<User, ...>
   const orders = await s.getOrders(user.id);  // Order[]
   return { user, orders };
-});
-// result.error: 'NOT_FOUND' | 'FETCH_ERROR' | UnexpectedError -- inferred
+}, { workflowName: 'loadUserOrders' }); // names the trace span; unnamed runs trace as 'run'
+// result.error: { type: 'NOT_FOUND' } | { type: 'FETCH_ERROR' } | UnexpectedError -- inferred
 ```
 
-For fn(args, deps) functions, bind deps in the deps object: `run({ getUser: (userId: string) => getUser({ userId }, deps) }, ...)`. Plain functions that throw are valid deps; their throws become `UnexpectedError`.
+For fn(args, deps) functions, bind deps in the deps object: `run({ getUser: (userId: string) => getUser({ userId }, deps) }, ..., { workflowName })`. Plain functions that throw are valid deps; their throws become `UnexpectedError`.
 
 Need per-step options (retry, timeout, cache key)? The classic step is the second argument, and it takes a string ID first:
 
 ```typescript
 await run({ getUser }, async (s, { step }) => {
   const user = await step('getUser', () => getUser('1'), { key: 'user:1' });
-});
+}, { workflowName: 'loadUser' });
 ```
 
 Avoid `run(fn)` with no deps and no type params: `result.error` is typed as `UnexpectedError` only. Use `run(deps, fn)` or `run<T, E>(async ({ step }) => ...)`.
@@ -90,7 +90,7 @@ Avoid `run(fn)` with no deps and no type params: `result.error` is typed as `Une
 ```typescript
 import { createWorkflow } from 'awaitly';
 
-const loadUserData = createWorkflow({ getUser, getOrders });
+const loadUserData = createWorkflow('loadUserData', { getUser, getOrders });
 
 const result = await loadUserData.run(async ({ steps }) => {
   const user = await steps.getUser('1');
@@ -104,7 +104,7 @@ Workflows are not callable: use `.run()`. Use `run(deps, fn)` for one-off flows,
 
 ```typescript
 const config = await step.try('parseConfig', () => JSON.parse(user.configJson), {
-  error: 'INVALID_CONFIG' as const,
+  error: { type: 'INVALID_CONFIG' },
 });
 ```
 
@@ -122,10 +122,10 @@ class UserNotFound extends TaggedError("UserNotFound")<{ userId: string }> {}
 class InsufficientFunds extends TaggedError("InsufficientFunds", {
   message: (p: { required: number; available: number }) =>
     `Need ${p.required}, have ${p.available}`,
-})<{ required: number; available: number }> {}
+}) {}
 ```
 
-Each class produces real `Error` instances with stack traces, a `_tag` for discrimination, and typed props.
+Each class produces real `Error` instances with stack traces, a `type` for discrimination, and typed props. With a message callback, the props come from its parameter type, so `TaggedError(tag, { message })` takes no `<Props>`.
 
 ### TaggedError.match() at boundaries
 
@@ -145,8 +145,8 @@ The match is exhaustive: add a new error type and the compiler errors until you 
 
 ### Error types progression
 
-- **String literals** (`'NOT_FOUND' | 'DB_ERROR'`): simple, for small apps
-- **Discriminated unions** (`{ type: 'NOT_FOUND'; resource: string }`): when errors carry data
+- **Plain tagged objects** (`{ type: 'NOT_FOUND' }`): simple, for small apps. `err()` needs a `type`, so a bare string doesn't compile
+- **Tagged objects with data** (`{ type: 'NOT_FOUND'; resource: string }`): when errors carry data
 - **TaggedError classes**: production default: stack traces + pattern matching + context
 
 ### Error grouping at scale
@@ -166,7 +166,7 @@ function collapseToHttp(error: DetailedError): HttpError {
 ## Rules
 
 1. Business functions return Results. Make failure explicit in the type.
-2. Use `run(deps, fn)` for multi-step flows; `createWorkflow(deps).run()` when reusable.
+2. Use `run(deps, fn, { workflowName })` for multi-step flows; `createWorkflow('name', deps).run()` when reusable.
    Import everything from `'awaitly'` (sagas/durable machinery from `'awaitly/durable'`).
 3. Use TaggedError for rich errors (stack traces, matching, context).
 4. Use `step.try()` to bridge throwing code into Results.

@@ -75,31 +75,31 @@ import { ok, err, createWorkflow, type AsyncResult } from 'awaitly';
 async function chargePayment(
   args: { amount: number; method: string },
   deps: { payments: PaymentService }
-): AsyncResult<Payment, 'PAYMENT_DECLINED' | 'PAYMENT_ERROR'> {
+): AsyncResult<Payment, { type: 'PAYMENT_DECLINED' } | { type: 'PAYMENT_ERROR' }> {
   const result = await deps.payments.charge(args.amount, args.method);
-  if (result.declined) return err('PAYMENT_DECLINED');
-  if (result.error) return err('PAYMENT_ERROR');
+  if (result.declined) return err({ type: 'PAYMENT_DECLINED' });
+  if (result.error) return err({ type: 'PAYMENT_ERROR' });
   return ok({ id: result.id, amount: args.amount });
 }
 
 async function reserveInventory(
   args: { items: CartItem[] },
   deps: { inventory: InventoryService }
-): AsyncResult<Reservation, 'OUT_OF_STOCK'> {
+): AsyncResult<Reservation, { type: 'OUT_OF_STOCK' }> {
   const available = await deps.inventory.checkAll(args.items);
-  if (!available) return err('OUT_OF_STOCK');
+  if (!available) return err({ type: 'OUT_OF_STOCK' });
   return ok(await deps.inventory.reserve(args.items));
 }
 
 async function createOrder(
   args: { userId: string; payment: Payment; reservation: Reservation },
   deps: { orders: OrderService }
-): AsyncResult<Order, 'ORDER_CREATION_FAILED'> {
+): AsyncResult<Order, { type: 'ORDER_CREATION_FAILED' }> {
   try {
     const order = await deps.orders.create(args);
     return ok(order);
   } catch {
-    return err('ORDER_CREATION_FAILED');
+    return err({ type: 'ORDER_CREATION_FAILED' });
   }
 }
 ```
@@ -129,12 +129,13 @@ Each `steps.*` call is a step named after the dep. When you need per-step option
 
 ```typescript
 // result.error is automatically typed as:
-// 'PAYMENT_DECLINED' | 'PAYMENT_ERROR' | 'OUT_OF_STOCK' | 'ORDER_CREATION_FAILED' | UnexpectedError
+// { type: 'PAYMENT_DECLINED' } | { type: 'PAYMENT_ERROR' } | { type: 'OUT_OF_STOCK' }
+//   | { type: 'ORDER_CREATION_FAILED' } | UnexpectedError
 ```
 
 `UnexpectedError` captures failures that weren't returned as `err()` by your operations. This is usually a thrown exception (including those from libraries) or anything else that escapes your typed error model (unexpected states). The original error is on `result.error.cause`.
 
-If you want timeouts or network failures to be typed, catch them inside the operation and return a domain error (e.g., `err('PAYMENT_TIMEOUT')`):
+If you want timeouts or network failures to be typed, catch them inside the operation and return a domain error (e.g., `err({ type: 'PAYMENT_TIMEOUT' })`):
 
 ```typescript
 import { isUnexpectedError } from 'awaitly';
@@ -146,7 +147,13 @@ if (!result.ok && isUnexpectedError(result.error)) {
 
 You write no manual `if (!result.ok)` checks, and the type system documents what can go wrong.
 
-We've eliminated boilerplate and made error types explicit across steps. But we still haven't solved the partial failure problem. If payment succeeds and inventory fails, the customer is still charged.
+We've eliminated boilerplate and made error types explicit across steps. But we still haven't solved the partial failure problem. If payment succeeds and inventory fails, the customer is still charged. Step through it:
+
+<auto-visualizer id="checkout-workflow" caption="checkout, drawn by awaitly-analyze from the workflow above: each step, the errors it can return, and where they end" colors='{"done":"green","failed":"red"}' walkthrough='[{"event":{"type":"xstate.done.actor","actorId":"chargePayment"},"note":"chargePayment succeeds: the customer has been charged."},{"event":{"type":"xstate.error.actor","actorId":"reserveInventory","error":"OUT_OF_STOCK"},"note":"reserveInventory fails with OUT_OF_STOCK. The workflow stops, createOrder never runs, and nothing gives the money back."}]'>
+  <script type="application/json">{"id":"checkout","initial":"chargePayment","states":{"chargePayment":{"id":"chargePayment","meta":{"callee":"chargePayment","errors":["PAYMENT_DECLINED","PAYMENT_ERROR"],"location":{"filePath":"checkout.ts","line":21,"column":26}},"invoke":{"id":"chargePayment","src":"chargePayment","onDone":{"target":"#reserveInventory"},"onError":{"target":"#failed"}}},"reserveInventory":{"id":"reserveInventory","meta":{"callee":"reserveInventory","errors":["OUT_OF_STOCK"],"location":{"filePath":"checkout.ts","line":22,"column":30}},"invoke":{"id":"reserveInventory","src":"reserveInventory","onDone":{"target":"#createOrder"},"onError":{"target":"#failed"}}},"createOrder":{"id":"createOrder","meta":{"callee":"createOrder","errors":["ORDER_CREATION_FAILED"],"location":{"filePath":"checkout.ts","line":23,"column":24}},"invoke":{"id":"createOrder","src":"createOrder","onDone":{"target":"#done"},"onError":{"target":"#failed"}}},"done":{"id":"done","type":"final"},"failed":{"id":"failed","type":"final","description":"Fails with: PAYMENT_DECLINED | PAYMENT_ERROR | OUT_OF_STOCK | ORDER_CREATION_FAILED","meta":{"errors":["PAYMENT_DECLINED","PAYMENT_ERROR","OUT_OF_STOCK","ORDER_CREATION_FAILED"]}}}}</script>
+</auto-visualizer>
+
+The chart is not drawn by hand. [awaitly-analyze](https://www.npmjs.com/package/awaitly-analyze) read the workflow's source and wrote it as an XState machine: one state per step, each step's error types, and the `failed` state that collects them. [Keep the Diagram in the Build](#keep-the-diagram-in-the-build) shows how to keep that true as the code changes.
 
 ---
 
@@ -467,7 +474,7 @@ If the saga crashes without compensating, the lease expires on its own, leaving 
 2. **Make release idempotent and lease-aware:**
 
 ```typescript
-async function releaseInventory({ leaseId }: { leaseId: string }): AsyncResult<void, 'ALREADY_RELEASED'> {
+async function releaseInventory({ leaseId }: { leaseId: string }): AsyncResult<void, { type: 'ALREADY_RELEASED' }> {
   const lease = await db.leases.find(leaseId);
   if (!lease || lease.expired || lease.released) {
     // Already released or expired - idempotent success
@@ -500,7 +507,7 @@ Compensations must handle the case where time has passed and state has changed, 
 ```typescript
 // Fragile: TOCTOU race between check and reserve
 const available = await deps.inventory.checkAvailable(itemId, quantity);
-if (!available) return err('OUT_OF_STOCK');
+if (!available) return err({ type: 'OUT_OF_STOCK' });
 await deps.inventory.reserve(itemId, quantity);  // Another request may have reserved it
 
 // Better: Atomic reserve with constraint
@@ -533,7 +540,7 @@ const result = await loadDashboard.run(async ({ step, deps }) => {
 });
 ```
 
-`allAsync` is like `Promise.all` but for Results. If any operation fails, it short-circuits.
+`allAsync` is like `Promise.all` but for Results: it waits for every operation, then returns the values if all succeeded, or the first `err` in array order. It does not return early on the first failure to arrive.
 
 **Cancellation caveat:** "Fail-fast" means the workflow returns early, but in-flight requests may continue running (standard JavaScript Promise behavior). For side-effecting calls or rate-limited APIs, pass an `AbortSignal` to cancel abandoned work:
 
@@ -548,9 +555,11 @@ const result = await step('loadDashboard', async () => {
   ]);
 
   // Abort when the group fails (if allAsync fails fast, this stops stragglers)
-  promise.catch(() => controller.abort());
+  // allAsync resolves to an err Result (it does not reject), so check the Result
+  const group = await promise;
+  if (!group.ok) controller.abort();
 
-  return promise;
+  return group;
 });
 ```
 
@@ -724,7 +733,7 @@ await processInBatches(unprocessed, async (user) => {
     await db.checkpoints.upsert('user-migration', { lastProcessedId: user.id });
   }
   return result;
-}, options);
+}, { ...options, concurrency: 1 }); // a single cursor is only safe when items finish in order
 ```
 
 For jobs where order may change (e.g., priority queues), checkpoint a *set* of processed IDs rather than a single cursor. **Caution:** tracking a set can grow unbounded; prefer cursor checkpoints with stable ordering, idempotent writes, or a "processed" marker column in your data store.
@@ -741,7 +750,6 @@ With awaitly, approval is a first-class step:
 
 ```typescript
 import {
-  err,
   createWorkflow,
   createApprovalStep,
   createResumeStateCollector,
@@ -764,23 +772,22 @@ async function processRefundRequest(refundId: string, orderId: string) {
   const collector = createResumeStateCollector();
   const approvalStep = createRefundApprovalStep(refundId);
 
-  // Workflow with approval; the collector records every completed step
+  // Workflow with approval; the collector records every completed step.
+  // approvalStep is a dep so its PendingApproval | ApprovalRejected errors join the union.
   const refundWorkflow = createWorkflow(
-    { calculateRefund, processRefund },
+    { calculateRefund, processRefund, approvalStep },
     { onEvent: collector.handleEvent }
   );
 
   const result = await refundWorkflow.run(async ({ steps, step }) => {
     const refund = await steps.calculateRefund({ orderId });
 
-    // Workflow pauses here until approved. The key is what injectApproval targets later.
+    // Workflow pauses here until approved; a rejection short-circuits with ApprovalRejected.
+    // The key is what injectApproval targets later.
     if (refund.amount > 1000) {
-      const approval = await step('refundApproval', approvalStep, {
+      await step('refundApproval', approvalStep, {
         key: `refund-approval:${refundId}`,
       });
-      if (!approval.approved) {
-        return err('REFUND_REJECTED');
-      }
     }
 
     return await steps.processRefund({ refund });
@@ -827,7 +834,7 @@ const updatedState = injectApproval(state, {
 });
 
 // Resume: run the same workflow body with the updated state
-const workflow = createWorkflow({ calculateRefund, processRefund });
+const workflow = createWorkflow({ calculateRefund, processRefund, approvalStep });
 const result = await workflow.run(async ({ steps, step }) => {
   const refund = await steps.calculateRefund({ orderId });                // Replayed from state
   const approval = await step('refundApproval', approvalStep, {
@@ -880,7 +887,7 @@ const resumeState = injectApproval(emptyState, {
 });
 
 // Workflow uses cached approval from resumeState
-const workflow = createWorkflow({ calculateRefund, processRefund });
+const workflow = createWorkflow({ calculateRefund, processRefund, approvalStep });
 
 const result = await workflow.run(async ({ steps, step }) => {
   const refund = await steps.calculateRefund({ orderId });
@@ -1026,6 +1033,40 @@ const result = await orderFulfillment.run(async ({ steps, step, deps }) => {
 
 ---
 
+## Keep the Diagram in the Build
+
+A workflow diagram drawn by hand is out of date by the second pull request. Generate it from the code instead, and fail the build when the committed copy drifts:
+
+```typescript
+// scripts/write-machines.ts: run by `pnpm contracts`, checked by a test
+import { writeFileSync } from 'node:fs';
+import { analyze, renderMachineJSON } from 'awaitly-analyze';
+
+const machine = renderMachineJSON(analyze('src/checkout/checkout.ts').single());
+writeFileSync('docs/machines/checkout.json', `${JSON.stringify(machine, null, 2)}\n`);
+```
+
+```typescript
+// checkout.machine.test.ts
+it('the committed checkout diagram matches the code', () => {
+  const machine = renderMachineJSON(analyze('src/checkout/checkout.ts').single());
+  expect(readFileSync('docs/machines/checkout.json', 'utf8')).toBe(`${JSON.stringify(machine, null, 2)}\n`);
+});
+```
+
+The output is XState MachineJSON, so anything that reads XState can draw it. [autovisualizer](https://github.com/jagreehal/autovisualizer) draws it in docs with one script tag and lets readers step through it, as in the chart above:
+
+```html
+<script type="module" src="https://cdn.jsdelivr.net/npm/autovisualizer@0.10.0/public/embed/embed.js"></script>
+<auto-visualizer src="/machines/checkout.json"
+  walkthrough='[{"event":{"type":"xstate.done.actor","actorId":"chargePayment"},"note":"payment taken"}]'>
+</auto-visualizer>
+```
+
+A machine given as JSON is drawn without running any code, so it works on a static docs site. The same project ships a GitHub Action that comments on each pull request touching a machine with a before → after chart, and flags a state or transition that went away. A step removed from a workflow becomes a picture in review, not a line in a diff.
+
+The [worked example](https://github.com/jagreehal/production-api-design-patterns) generates its `saveCourse` workflow this way, and its contract test fails when the committed chart is stale.
+
 ## The Summary
 
 | Scenario                   | Pattern              | APIs                                       |
@@ -1056,6 +1097,8 @@ const result = await orderFulfillment.run(async ({ steps, step, deps }) => {
 7. **Respect rate limits with `processInBatches`.** Avoid overwhelming downstream systems. Use cursor-based checkpoints for resume capability.
 
 8. **Make approval workflows testable.** Inject approvals in tests instead of waiting for humans.
+
+9. **Generate the diagram from the code.** Commit the machine awaitly-analyze writes, and let a test fail when it drifts.
 
 ---
 

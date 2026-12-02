@@ -337,7 +337,7 @@ export function UserCardContainer({ user }: { user: User }) {
 // UserCard.test.tsx
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { UserCard, type UserCardHandlers } from './UserCard';
+import { UserCard } from './UserCard';
 
 describe('UserCard', () => {
   const mockUser: User = {
@@ -346,28 +346,27 @@ describe('UserCard', () => {
     email: 'alice@example.com',
   };
 
-  const createMockHandlers = (): UserCardHandlers => ({
-    onDelete: vi.fn(),
-    onEdit: vi.fn(),
-    onView: vi.fn(),
+  const createMocks = () => ({
+    deps: { nav: { push: vi.fn() }, toast: { success: vi.fn(), error: vi.fn() }, track: vi.fn() },
+    handlers: { onDelete: vi.fn() },
   });
 
   it('calls onDelete when delete button is clicked', async () => {
-    const handlers = createMockHandlers();
-    render(<UserCard user={mockUser} handlers={handlers} />);
+    const { deps, handlers } = createMocks();
+    render(<UserCard user={mockUser} deps={deps} handlers={handlers} />);
 
     await userEvent.click(screen.getByRole('button', { name: /delete/i }));
 
     expect(handlers.onDelete).toHaveBeenCalledWith('123');
   });
 
-  it('calls onEdit when edit button is clicked', async () => {
-    const handlers = createMockHandlers();
-    render(<UserCard user={mockUser} handlers={handlers} />);
+  it('navigates to the edit page when edit is clicked', async () => {
+    const { deps, handlers } = createMocks();
+    render(<UserCard user={mockUser} deps={deps} handlers={handlers} />);
 
     await userEvent.click(screen.getByRole('button', { name: /edit/i }));
 
-    expect(handlers.onEdit).toHaveBeenCalledWith('123');
+    expect(deps.nav.push).toHaveBeenCalledWith('/users/123/edit');
   });
 });
 ```

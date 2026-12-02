@@ -45,7 +45,7 @@ Use `shouldRetry` (alias `retryIf`) to retry only transient errors:
 step.retry('fetchFromApi', () => fetchFromApi(), {
   attempts: 3,
   backoff: 'exponential',
-  shouldRetry: (error) => ['TIMEOUT', 'CONNECTION_ERROR', 'RATE_LIMITED'].includes(error),
+  shouldRetry: (error) => ['TIMEOUT', 'CONNECTION_ERROR', 'RATE_LIMITED'].includes(error.type),
 });
 ```
 
@@ -58,7 +58,7 @@ const data = await step.withTimeout('slowOp', () => slowOp(), { ms: 2000 });
 // With AbortSignal for fetch
 const data = await step.withTimeout(
   'fetchData',
-  (signal) => fetch('/api/data', { signal }),
+  (signal) => fetch('/api/data', { signal }).then((res) => ok(res)), // operation must return a Result
   { ms: 5000, signal: true }
 );
 
@@ -104,10 +104,11 @@ const apiBreaker = createCircuitBreaker('external-api', {
   windowSize: 60000,      // Failure counting window
 });
 
+// step.try's error must be in the workflow's union: createWorkflow(deps, { errors: ['SERVICE_UNAVAILABLE'] })
 const data = await step.try(
   'externalApi',
   () => apiBreaker.execute(() => fetchFromExternalApi()),
-  { error: 'SERVICE_UNAVAILABLE' as const }
+  { error: { type: 'SERVICE_UNAVAILABLE' } }
 );
 ```
 

@@ -25,12 +25,12 @@ async function createUser(
 
 ## Mocking with vitest-mock-extended
 
-Always prefer `mock<T>()` (or `mockDeep<T>()` for nested APIs like Prisma) over hand-rolled mocks. They stay type-safe: if the interface changes, tests fail at compile time.
+Always prefer `mockDeep<T>()` (or `mock<T>()` when every dep is a top-level function) over hand-rolled mocks. They stay type-safe: if the interface changes, tests fail at compile time. `mock<T>()` is shallow: with nested deps like `deps.db.save` it types `save` as a plain function and leaves it `undefined` at runtime.
 
 ```typescript
-import { mock } from 'vitest-mock-extended';
+import { mockDeep } from 'vitest-mock-extended';
 
-const deps = mock<CreateUserDeps>();
+const deps = mockDeep<CreateUserDeps>();
 deps.db.save.mockResolvedValue(mockUser);
 ```
 
@@ -54,7 +54,7 @@ Structure every test with explicit AAA comments:
 it('creates a user and sends welcome email', async () => {
   // Arrange
   const mockUser = { id: '1', name: 'Alice', email: 'alice@test.com' };
-  const deps = mock<CreateUserDeps>();
+  const deps = mockDeep<CreateUserDeps>();
   deps.db.save.mockResolvedValue(mockUser);
 
   // Act
@@ -67,6 +67,44 @@ it('creates a user and sends welcome email', async () => {
 ```
 
 If Arrange grows large, the test is too complex. If Assert has unrelated checks, split the test.
+
+## Don't Assert on Logs
+
+Assert outcomes: what the function returns, persists, sends or throws. Don't assert that a log line was written.
+
+```typescript
+// Wrong: pins wording and level, passes when behaviour is wrong
+expect(logger.warn).toHaveBeenCalledWith({ code: 'INSUFFICIENT_FUNDS' }, 'Payment rejected');
+
+// Right: the behaviour the caller depends on
+expect(result).toEqual(err({ type: 'INSUFFICIENT_FUNDS' }));
+expect(deps.db.savePayment).not.toHaveBeenCalled();
+```
+
+The logger is a module import, not a dep (see ts-functions), so there's nothing to mock. Run tests with the logger silent (`level: 'silent'` from the vitest setup file) to keep output readable.
+
+Some telemetry is a contract because something reads it: span status (sampling keeps ERROR traces), span names, key span attributes, and metric names (dashboards and alerts). Test those few with autotel's trace collector, on the paths that matter:
+
+```typescript
+import { createTraceCollector } from 'autotel/testing';
+
+it('marks a rejected payment so sampling keeps the trace', async () => {
+  // Arrange
+  const collector = createTraceCollector();
+  const deps = mockDeep<ChargeDeps>();
+  deps.provider.charge.mockResolvedValue({ ok: false, code: 'card_declined' });
+
+  // Act
+  await charge({ orderId: 'o_1' }, deps);
+
+  // Assert
+  const span = collector.expectSpan('payment.charge');
+  expect(span.status.code).toBe(2); // ERROR
+  expect(span.attributes['order.id']).toBe('o_1');
+});
+```
+
+What must never reach telemetry (card numbers, emails, tokens) is checked system-wide, by scanning what an end-to-end run exported, not per function.
 
 ## Avoiding vi.mock
 
@@ -118,12 +156,64 @@ export async function createTestCustomer(overrides: Partial<Customer> = {}) {
 }
 ```
 
+## Assert Content, Not Success
+
+A status of 200, an empty `errors` array, and a value that passes its schema can all describe nothing happening. Each of these passed review and shipped broken:
+
+| What the test checked | What production did |
+|---|---|
+| The webhook returned 200 | The work after the 200 never ran |
+| The query returned no errors | It returned `[]`: the backend had no data |
+| The generated card passed its schema | Its table had headers and no rows |
+
+When the scenario has data, assert the data arrived: row counts, the posted message's content, the record in the store. Make the empty case its own scenario, so an empty result is a decision rather than an accident.
+
+## Make Platform APIs Dependencies
+
+Ambient platform APIs (`waitUntil`, request context, timers, `fetch` to a webhook) are dependencies like any other. Read them once at the entry point and pass them in. A test then passes a fake and asserts it was used:
+
+```typescript
+// Entry: read the platform's waitUntil while the request context exists
+export default (request: Request) => handleSlackEvent({ request }, { waitUntil: getWaitUntil() });
+
+// Test: the work is handed over, not dropped
+const handedOver: Promise<unknown>[] = [];
+const response = await handleSlackEvent({ request: signedMention() }, { waitUntil: (task) => handedOver.push(task) });
+expect(response.status).toBe(200);
+expect(handedOver).toHaveLength(1);
+await Promise.all(handedOver);
+expect(posted).toHaveLength(2);
+```
+
+A lookup buried deep in the code (`waitUntil` from `@vercel/functions`, which reads AsyncLocalStorage) can quietly do nothing when the context is lost, and no test sees it.
+
+## Test the Entry Point You Deploy
+
+Tests that start the long-running Node server do not exercise the serverless entry (`api/index.ts`, the bundled handler) or its lifecycle: a frozen process, batched exporters, a missing request context. Give the deployed entry its own test or smoke check.
+
+## Smoke Test the Deploy
+
+After each deploy, run one script that checks what a person would see, end to end, and fails loudly:
+
+1. Auth refuses a request without credentials.
+2. A few marked business requests succeed and fail as intended.
+3. Every one of them reaches the telemetry backend.
+4. Each integration (webhooks, bots) answers a correctly signed request.
+5. Optionally, one expensive end-to-end path (a model call) returns real data.
+
+Keep it a script in the repo (`pnpm smoke:prod`), not a checklist in someone's head.
+
 ## Rules
 
-1. Every function under test must accept `(args, deps)`, with no hidden imports.
+1. Every function under test must accept `(args, deps)`, with no hidden imports of anything a test needs to control. The logger and tracer are the exception: imported, never asserted on.
 2. Use `mock<T>()` / `mockDeep<T>()` from vitest-mock-extended for all mocks.
 3. Never use `vi.mock` for application code.
 4. Always comment `// Arrange`, `// Act`, `// Assert` in tests.
 5. Integration tests must have the `.test.int.ts` suffix.
 6. Database guardrail in `vitest.setup.ts` is mandatory, with no exceptions.
 7. Use Faker for integration test data; avoid hand-crafted UUIDs.
+8. Never assert on log calls. Test telemetry only where something reads it (span status, names, key attributes, metric names), with the trace collector.
+9. Assert content, not success: when data exists, check the rows, the message, the record. `[]`, `errors: []` and a 200 are not passes on their own.
+10. Platform APIs (`waitUntil`, request context, webhooks) are deps, read once at the entry point, so a test can assert they were used.
+11. Test or smoke-check the entry point you deploy, not only the dev server.
+12. Run a smoke script after every deploy that checks arrival end to end.

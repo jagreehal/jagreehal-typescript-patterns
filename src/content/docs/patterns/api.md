@@ -13,6 +13,8 @@ Now you need to expose it over HTTP.
 
 Many teams stumble here. They have clean internal code, but their API layer is a mess of inconsistent error formats, missing health checks, and ad-hoc security.
 
+> **Worked example**: [production-api-design-patterns](https://github.com/jagreehal/production-api-design-patterns) is a course catalogue API that implements every pattern in this chapter end to end, from Problem Details errors and If-Match saves to a CI gate on breaking contract changes. Its [book](https://jagreehal.github.io/production-api-design-patterns/) explains each decision.
+
 ---
 
 ## The Handler Layer: Where HTTP Meets Your Domain
@@ -167,6 +169,7 @@ For complex business logic, use [Result types](..//errors) internally and map at
 
 ```typescript
 import { trace } from "./observability";
+import { logger } from "./logger"; // module singleton, not a dep
 
 // Business function returns Result - wrapped with trace() for observability
 const getUser = trace(
@@ -174,12 +177,12 @@ const getUser = trace(
   async (
     args: { userId: string },
     deps: GetUserDeps
-  ): AsyncResult<User, 'NOT_FOUND' | 'DB_ERROR'> => {
+  ): AsyncResult<User, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }> => {
     try {
       const user = await deps.db.findUser(args.userId);
-      return user ? ok(user) : err('NOT_FOUND');
+      return user ? ok(user) : err({ type: 'NOT_FOUND' });
     } catch {
-      return err('DB_ERROR');
+      return err({ type: 'DB_ERROR' });
     }
   }
 );
@@ -198,7 +201,7 @@ export const getUserEndpoint = os
   .input(z.object({ userId: z.string().uuid() }))
   .output(UserResponse)
   .handler(async ({ input, context }) => {
-    const { logger, requestId } = context as AppContext;
+    const { requestId } = context as AppContext;
 
     logger.info({ userId: input.userId }, "Fetching user");
     const result = await getUser({ userId: input.userId }, deps);
@@ -229,7 +232,7 @@ Regardless of which approach you use, clients benefit from a **stable JSON error
 const ErrorResponse = z.object({
   code: z.string(),           // Machine-readable: "NOT_FOUND", "VALIDATION_FAILED"
   message: z.string(),        // Human-readable explanation
-  requestId: z.string(),      // For correlation in logs
+  requestId: z.string(),      // The trace id: support can look up the trace and its logs
   details: z.unknown().optional(),  // Field errors, retry info, etc.
 });
 
@@ -269,7 +272,44 @@ throw new ORPCError(result.error, {
 > response.headers.set("X-Request-ID", context.requestId);
 > ```
 
-> **RFC 7807 "Problem Details"**: This envelope is a custom format. For APIs that must interoperate with external systems, consider [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) instead (`Content-Type: application/problem+json` with `type`, `title`, `status`, `detail` fields). Many HTTP client libraries understand RFC 7807 natively.
+### Prefer Problem Details (RFC 9457)
+
+The envelope above is home-made. There is a standard for the same job: [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details (it replaced RFC 7807). Use it, and keep your fields as extension members:
+
+```typescript
+const ErrorBody = z.object({
+  type: z.url(),           // The code as a URI: .../problems/course-changed
+  title: z.string(),       // The status's reason phrase: "Precondition Failed"
+  status: z.number().int(),
+  detail: z.string(),      // For people. It may change; never parse it
+  code: z.string(),        // Stable and machine-readable: branch on this
+  requestId: z.string(),
+  details: z.unknown().optional(),
+});
+
+const PROBLEM_TYPES = "https://api.example.com/problems/";
+
+function sendProblem(problem: ApiProblem, requestId: string, res: Response) {
+  res.status(problem.status).type("application/problem+json").send(JSON.stringify({
+    type: `${PROBLEM_TYPES}${problem.code.toLowerCase().replaceAll("_", "-")}`,
+    title: STATUS_CODES[problem.status] ?? "Error",
+    status: problem.status,
+    detail: problem.message,
+    code: problem.code,
+    requestId,
+    ...(problem.details !== undefined && { details: problem.details }),
+  }));
+}
+```
+
+**Why Problem Details over a custom envelope?**
+- Generic clients, gateways, and tools read `type`, `title`, `status`, `detail` without knowing your API
+- You lose nothing: `code`, `requestId`, and `details` ride along as extension members
+- Make `type` resolve to a docs page per code, so a developer can paste it into a browser and read what went wrong and what to do
+
+Everything said about the envelope still holds: one shape for every error, from every layer. Document `code` as an open set, not an enum, so adding a code is not a breaking change for generated clients; clients handle an unknown code by its status.
+
+The worked example's [One error body](https://jagreehal.github.io/production-api-design-patterns/http/one-error-body/) shows the full shape, and each `type` URL lands on a page in its problem types list.
 
 ### Standard Error Mapping
 
@@ -313,13 +353,14 @@ function handleZodError(error: z.ZodError, requestId: string) {
     "VALIDATION_FAILED",
     "Request validation failed",
     requestId,
-    error.errors.map(e => ({ path: e.path.join('.'), message: e.message }))
+    error.issues.map(e => ({ path: e.path.join('.'), message: e.message }))
   );
 }
 
 // Unknown errors → safe fallback (never leak stack traces!)
-function handleUnknownError(error: unknown, requestId: string, logger: Logger) {
-  logger.error({ error, requestId }, "Unhandled error");
+// logger is the imported module singleton; trace_id is on the line already
+function handleUnknownError(error: unknown, requestId: string) {
+  logger.error({ err: error }, "Unhandled error");
   return createErrorResponse(
     "INTERNAL_ERROR",
     "An unexpected error occurred",
@@ -330,6 +371,22 @@ function handleUnknownError(error: unknown, requestId: string, logger: Logger) {
 ```
 
 > Install a global error handler (middleware) that converts framework validation errors (Zod) and unknown exceptions into your `ErrorResponse` envelope. Otherwise, validation failures will return the framework's default format.
+
+**Malformed JSON is a 400, not a 500.** Express's body-parser passes the `JSON.parse` failure through `createError(400, err, { type: 'entity.parse.failed' })`. Given an existing error, http-errors adds `status`, `statusCode` and `expose` to it but keeps its class, so the result is still a `SyntaxError`: `isHttpError(error)` is true, `error instanceof HttpError` is false. A handler that trusts a status only from the `HttpError` class (stricter than the shape check, since any library can put `status` and `expose` on an error) treats it as unknown and answers 500, so a client's typo shows up as your outage. Match it explicitly. And send a fixed message rather than the error's own: `expose` is true, and the parser's message can quote the body:
+
+```typescript
+// ❌ Only the HttpError class keeps its status: a bad JSON body becomes a 500
+const status = error instanceof createHttpError.HttpError ? error.statusCode : 500;
+
+// ✅ Recognise body-parser's tagged SyntaxError first
+const MalformedJson = z.object({ type: z.literal("entity.parse.failed"), status: z.literal(400) });
+
+if (MalformedJson.safeParse(error).success) {
+  return new ApiProblem({ status: 400, code: "BAD_REQUEST", message: "The body is not valid JSON" });
+}
+```
+
+Add a test that posts `{not json` and expects 400 with your error body.
 
 ### HTTP Status Code Guidelines
 
@@ -343,7 +400,9 @@ function handleUnknownError(error: unknown, requestId: string, logger: Logger) {
 | 403 | Forbidden | Token valid, but no permission |
 | 404 | Not found | User doesn't exist |
 | 409 | Conflict | Email already registered |
+| 412 | Precondition failed (`If-Match` is stale) | Someone saved the record since you read it |
 | 422 | Unprocessable (valid syntax, business rule fails) | Age must be ≥18 for this action |
+| 428 | Precondition required | A save sent without `If-Match` |
 | 429 | Too many requests (include `Retry-After` header) | Rate limited |
 | 500 | Internal error | Unexpected failure |
 | 503 | Service unavailable | Downstream service down, shutting down |
@@ -353,11 +412,12 @@ function handleUnknownError(error: unknown, requestId: string, logger: Logger) {
 - **422**: The request is valid JSON/syntax, but violates a business rule that can't be expressed in the schema
 
 ```typescript
-// 429 with Retry-After header
+// 429 with Retry-After header. ORPCError has no headers option:
+// set it on context.resHeaders (from ResponseHeadersPlugin)
+context.resHeaders?.set("Retry-After", "60");  // Seconds until retry is allowed
 throw new ORPCError("TOO_MANY_REQUESTS", {
   status: 429,
   message: "Rate limit exceeded",
-  headers: { "Retry-After": "60" },  // Seconds until retry is allowed
 });
 ```
 
@@ -584,56 +644,49 @@ process.on("unhandledRejection", (reason) => {
 
 ## Request Context: Logging and Tracing
 
-Every request should carry context through its operations:
+Context carries what handlers need as data: the request, the user, and the request ID the error envelope returns. It doesn't carry a logger or trace ids. The logger is a module singleton you import, and autotel's pino instrumentation adds `trace_id`/`span_id` from the active span to every line (see [OpenTelemetry](..//opentelemetry)).
 
 ```typescript
+import { trace } from '@opentelemetry/api';
+
 type AppContext = {
-  requestId: string;
-  logger: Logger;
+  requestId: string;         // Part of the response contract (error body, X-Request-ID)
   req: Request;              // Original request (for headers, etc.)
   user?: {                   // Set by authMiddleware
     id: string;
     email: string;
     role: string;
   };
-  traceId?: string;
-  spanId?: string;
 };
-
-function generateRequestId(): string {
-  // Use crypto.randomUUID() for production - cryptographically random, no collisions
-  return crypto.randomUUID();
-}
 
 // Middleware: Create context for each request
 async function handleRequest(req: Request): Promise<Response> {
-  // Propagate client's request ID if provided, otherwise generate new one
-  const requestId = req.headers.get("x-request-id") ?? generateRequestId();
-  const logger = baseLogger.child({ requestId });
+  // The request ID is the trace id. The HTTP instrumentation has already started
+  // the span (continuing the caller's traceparent), so don't generate a second ID.
+  const requestId = trace.getActiveSpan()?.spanContext().traceId ?? 'untraced';
 
   const context: AppContext = {
     req,  // Original request for headers access
     requestId,
-    logger,
-    traceId: req.headers.get('x-trace-id') ?? undefined,
-    spanId: req.headers.get('x-span-id') ?? undefined,
   };
 
   // Pass context to handlers
   const result = await handler.handle(req, { context });
 
-  return result.response;
+  // response is undefined when no procedure matched the path
+  return result.response ?? new Response("Not Found", { status: 404 });
 }
 ```
 
 ### Logger Configuration: Redaction and Structure
 
-Configure your logger to automatically redact sensitive data:
+Configure your logger once, in its own module, to automatically redact sensitive data. Import it where you log; create it after autotel's `init()` so pino is already instrumented:
 
 ```typescript
+// logger.ts
 import pino from 'pino';
 
-const baseLogger = pino({
+export const logger = pino({
   level: process.env.LOG_LEVEL ?? 'info',
 
   // Automatically redact sensitive fields (they become "[Redacted]")
@@ -665,12 +718,13 @@ Use JSON fields, not string interpolation:
 
 ```typescript
 .handler(async ({ input, context }) => {
-  const { logger, requestId } = context as AppContext;
+  // logger is imported from ./logger, not taken from context
 
-  // ✅ Structured - queryable, filterable
+  // ✅ Structured - object first, constant message
   logger.info({ userId: input.userId, action: 'getUser' }, "Fetching user");
 
   // ❌ Avoid: logger.info(`Fetching user ${input.userId}`)
+  // ❌ Avoid: logger.info("Fetching user", { userId }) - pino drops the object
 
   const result = await getUser({ userId: input.userId }, deps);
 
@@ -679,6 +733,7 @@ Use JSON fields, not string interpolation:
       userId: input.userId,
       error: result.error,
     }, "User not found");
+    throw new ORPCError(result.error, { status: errorToStatus[result.error] ?? 500 });
   }
 
   return result.value;
@@ -693,9 +748,7 @@ Instead of scattered log entries, emit **one comprehensive log per request** wit
 // Pseudocode: Emitted in top-level middleware after handler completes
 // Variables: context, req, response, startTime, input, error come from middleware scope
 logger.info({
-  // Request context
-  requestId,
-  traceId: context.traceId,
+  // Request context (trace_id/span_id are added by the pino instrumentation)
   method: req.method,
   path: new URL(req.url).pathname,
 
@@ -732,15 +785,21 @@ Use [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/sem
 
 ### Log-to-Trace Correlation
 
-Include trace context in logs to enable "one-click jump" from traces to logs:
+Every log line should carry `trace_id` and `span_id` to enable "one-click jump" from traces to logs. Don't add them by hand: enable autotel's pino instrumentation and the active span supplies them:
 
 ```typescript
-logger.info({
-  userId: args.userId,
-  traceId: context.traceId,
-  spanId: context.spanId,
-}, 'Processing user request');
+// instrumentation.ts, loaded before the app
+init({
+  service: 'orders-api',
+  autoInstrumentations: ['http', 'pino'],
+  logs: true, // export pino records as OTLP logs
+});
+
+// anywhere: no logger in context, no trace id passed around
+logger.info({ userId: args.userId }, 'Processing user request');
 ```
+
+See [OpenTelemetry](..//opentelemetry) for the setup and the fallback when the instrumentation isn't available.
 
 ---
 
@@ -850,7 +909,7 @@ const createOrderWorkflow = trace(
   async (
     args: { productId: string; quantity: number; userId: string },
     deps: OrderDeps
-  ): AsyncResult<Order, 'OUT_OF_STOCK' | 'INVALID_PRODUCT'> => {
+  ): AsyncResult<Order, { type: 'OUT_OF_STOCK' } | { type: 'INVALID_PRODUCT' }> => {
     // ... business logic here
   }
 );
@@ -859,7 +918,7 @@ export const createOrder = os
   .input(CreateOrderInput)
   .output(OrderResponse)
   .handler(async ({ input, context }) => {
-    const { logger, requestId, user, req } = context as AppContext;
+    const { requestId, user, req } = context as AppContext;
 
     // Read idempotency key from header (standard approach)
     const idempotencyKey = req.headers.get('idempotency-key');
@@ -870,11 +929,15 @@ export const createOrder = os
       });
     }
 
-    // Check if we've already processed this request
-    const existing = await deps.idempotencyStore.get(idempotencyKey);
-    if (existing) {
-      logger.info({ idempotencyKey }, "Returning cached response (idempotent retry)");
-      return existing.response;
+    // Claim the key atomically (SET NX, a unique insert): a get-then-set lets two concurrent retries both run
+    const claimed = await deps.idempotencyStore.claim(idempotencyKey, { ttl: 86400 });
+    if (!claimed) {
+      const existing = await deps.idempotencyStore.get(idempotencyKey);
+      if (existing?.response) {
+        logger.info({ idempotencyKey }, "Returning cached response (idempotent retry)");
+        return existing.response;
+      }
+      throw new ORPCError("CONFLICT", { status: 409, message: "A request with this Idempotency-Key is still in progress" });
     }
 
     // Process the request
@@ -883,6 +946,7 @@ export const createOrder = os
 
     if (!result.ok) {
       logger.warn({ idempotencyKey, error: result.error }, "Order creation failed");
+      await deps.idempotencyStore.release(idempotencyKey);  // Let the client retry
       throw new ORPCError(result.error, {
         status: errorToStatus[result.error] ?? 500,
         data: createErrorResponse(result.error, errorMessages[result.error], requestId),
@@ -929,17 +993,21 @@ curl -X POST https://api.example.com/orders \
 Your API should document itself:
 
 ```typescript
-import { OpenAPIHandler } from "@orpc/openapi";
 import { OpenAPIGenerator } from "@orpc/openapi";
+import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 
 const generator = new OpenAPIGenerator({
-  title: "My API",
-  version: "1.0.0",
-  description: "API documentation generated from code",
+  schemaConverters: [new ZodToJsonSchemaConverter()],
 });
 
-// Generate OpenAPI spec from router
-const spec = generator.generate(router);
+// Generate OpenAPI spec from router (generate() is async)
+const spec = await generator.generate(router, {
+  info: {
+    title: "My API",
+    version: "1.0.0",
+    description: "API documentation generated from code",
+  },
+});
 
 // Serve spec at /openapi.json
 app.get("/openapi.json", () => Response.json(spec));
@@ -953,6 +1021,26 @@ Benefits:
 - Generate client SDKs automatically
 - Validate against spec in CI
 - Third-party integrations get accurate docs
+
+### Commit the Contract and Gate It in CI
+
+Generating the document is half the job. Commit it (`contracts/openapi.json`), so a reviewer sees every contract change in the diff. Then make two checks fail:
+
+```typescript
+// contract.test.ts: the committed file must match what the routes generate
+it("matches the routing (run pnpm contracts)", () => {
+  expect(readFileSync(CONTRACT_PATH, "utf8")).toBe(contractText());
+});
+```
+
+```yaml
+# ci.yml: fail the PR on a breaking change, unless someone labelled it on purpose
+- name: Breaking API changes
+  if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'breaking-change')
+  run: pnpm exec autocatalog check . --base-ref origin/${{ github.base_ref }} --format github
+```
+
+The test catches drift: a route changed and nobody regenerated the file. The gate catches breakage: a removed field or a newly required input. A deliberate break still ships, but only with a `breaking-change` label, so it is a decision someone made rather than an accident. Any OpenAPI diff tool works for the gate.
 
 ### Non-production accounts and seeded data
 
@@ -970,45 +1058,48 @@ Pair this with the sandbox and mocking patterns from [Testing External Infrastru
 
 ```typescript
 // Middleware: Verify JWT and add user to context
-async function authMiddleware(req: Request, context: AppContext) {
-  const { requestId, logger } = context;
+const authMiddleware = os.$context<AppContext>().middleware(async ({ context, next }) => {
+  const { requestId, req } = context;
   const token = req.headers.get('authorization')?.replace('Bearer ', '');
 
   if (!token) {
-    logger.warn({ requestId }, "Missing authorization token");
+    logger.warn("Missing authorization token");
     throw new ORPCError("UNAUTHORIZED", {
       status: 401,
       data: createErrorResponse("UNAUTHORIZED", "Missing authorization token", requestId),
     });
   }
 
+  let user: NonNullable<AppContext["user"]>;
   try {
     const payload = jwt.verify(token, config.JWT_SECRET);
     // Map JWT payload to typed user (jwt.verify can return string or JwtPayload)
     if (typeof payload !== 'object' || payload === null) {
       throw new Error('Invalid payload');
     }
-    context.user = {
+    user = {
       id: String((payload as any).sub ?? (payload as any).id),
       email: String((payload as any).email ?? ''),
       role: String((payload as any).role ?? 'user'),
     };
   } catch {
-    logger.warn({ requestId }, "Invalid or expired token");
+    logger.warn("Invalid or expired token");
     throw new ORPCError("UNAUTHORIZED", {
       status: 401,
       data: createErrorResponse("UNAUTHORIZED", "Invalid or expired token", requestId),
     });
   }
-}
+
+  return next({ context: { user } });
+});
 ```
 
 ### Authorization
 
 ```typescript
 function requireRole(allowedRoles: string[]) {
-  return (context: AppContext) => {
-    const { requestId, logger, user } = context;
+  return os.$context<AppContext>().middleware(async ({ context, next }) => {
+    const { requestId, user } = context;
     // Guard: ensure user exists (authMiddleware should have set it)
     if (!user) {
       throw new ORPCError("UNAUTHORIZED", {
@@ -1017,17 +1108,18 @@ function requireRole(allowedRoles: string[]) {
       });
     }
     if (!allowedRoles.includes(user.role)) {
-      logger.warn({ requestId, userId: user.id, requiredRoles: allowedRoles }, "Forbidden: insufficient permissions");
+      logger.warn({ userId: user.id, requiredRoles: allowedRoles }, "Forbidden: insufficient permissions");
       throw new ORPCError("FORBIDDEN", {
         status: 403,
         data: createErrorResponse("FORBIDDEN", "Insufficient permissions", requestId),
       });
     }
-  };
+    return next();
+  });
 }
 
 // Usage
-export const deleteUser = os
+export const deleteUser = os.$context<AppContext>()
   .use(requireRole(['admin']))
   .input(z.object({ userId: z.string().uuid() }))
   .handler(async ({ input, context }) => {
@@ -1039,16 +1131,17 @@ export const deleteUser = os
 
 ```typescript
 import { rateLimit } from 'your-rate-limiter';
+import type { ResponseHeadersPluginContext } from '@orpc/server/plugins';
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,  // 15 minutes
   max: 5,  // 5 attempts per window
   keyGenerator: (req) => req.ip,  // Rate limit by IP
   handler: (req, context) => {
-    const { requestId } = context as AppContext;
+    const { requestId, resHeaders } = context as AppContext & ResponseHeadersPluginContext;
+    resHeaders?.set("Retry-After", "900");  // 15 minutes in seconds
     throw new ORPCError("TOO_MANY_REQUESTS", {
       status: 429,
-      headers: { "Retry-After": "900" },  // 15 minutes in seconds
       data: createErrorResponse(
         "TOO_MANY_REQUESTS",
         "Too many login attempts. Try again later.",
@@ -1126,6 +1219,47 @@ const ListUsersOutput = z.object({
 // Cursor is typically: base64(JSON.stringify({ id: lastItem.id, createdAt: lastItem.createdAt }))
 ```
 
+The cursor is keyset: the sort key of the last row sent. The next page asks for rows after it, ordered by the same key with the id as a tie-breaker:
+
+```typescript
+const Position = z.object({ at: z.number().int().nonnegative(), id: Uuid });
+
+const encodeCursor = (last: Course) =>
+  Buffer.from(JSON.stringify({ at: last.createdAt.getTime(), id: last.id })).toString("base64url");
+
+const decodeCursor = (cursor: string) => {
+  try {
+    return Position.parse(JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")));
+  } catch {
+    return undefined;
+  }
+};
+
+// In the use case
+const after = args.cursor === undefined ? undefined : decodeCursor(args.cursor);
+if (args.cursor !== undefined && after === undefined) {
+  return err(new InvalidCursor({ cursor: args.cursor }));  // → 400 VALIDATION_FAILED on "cursor"
+}
+
+const limit = Math.min(args.limit ?? 25, 100);
+// Fetch one extra: if it comes back, there is a next page. No count query.
+const rows = await deps.listCourses({ after, limit: limit + 1 });
+const page = rows.slice(0, limit);
+const last = page.at(-1);
+return ok({
+  courses: page,
+  nextCursor: rows.length > limit && last ? encodeCursor(last) : null,
+  hasMore: rows.length > limit,
+});
+
+// In the store: WHERE (created_at, id) > ($at, $id) ORDER BY created_at, id LIMIT $limit
+```
+
+- **Keep the cursor opaque.** Clients send it back as it came. You can change how you page without breaking them.
+- **A cursor you did not issue is a 400**, not a 500 and not an empty page. Validate it like any other input.
+- **Cap the limit.** A default and a maximum, enforced on the server.
+- **Only `nextCursor: null` means the end.** Tell clients a short page is not the last one. A client that stops early works on test data and silently misses rows in production.
+
 **Why cursor over offset?**
 - Offset skips items if data changes between pages
 - Cursor gives stable, reproducible results
@@ -1165,6 +1299,51 @@ For read-heavy endpoints, implement HTTP caching:
 ```
 
 > **Framework note**: This example returns raw `Response` objects, which works in fetch-style handlers. In RPC frameworks that expect data returns, use framework-specific response helpers to set headers instead.
+
+**Authenticated responses need `Vary: Authorization`.** The body depends on who asked. Without `Vary`, a shared cache can hand one caller's answer to another. When the data must always be fresh, send `private, no-cache`: the browser may store it but must revalidate before using it.
+
+```typescript
+// Middleware, on every response. Helmet does not set Cache-Control.
+response.set("Cache-Control", "private, no-cache");
+response.vary("Authorization");
+```
+
+### ETags for Writes: If-Match
+
+ETags also stop lost updates. Two clients read version 5. Both save. Without a check, the second save silently overwrites the first.
+
+Send the ETag on every read **and** every write, and require it back as `If-Match` on `PUT` and `PATCH`:
+
+```typescript
+// ❌ If-Match optional: a client that forgets it overwrites whatever is there
+const ifVersion = input["if-match"];  // undefined → save anyway
+
+// ✅ If-Match required: no header is 428, a stale one is 412
+const requireIfMatch = (ifVersion: string | undefined): string => {
+  if (ifVersion === undefined) {
+    throw new ApiProblem({
+      status: 428,
+      code: "PRECONDITION_REQUIRED",
+      message: "Send the ETag from your last read of this course as If-Match",
+    });
+  }
+  return ifVersion;
+};
+
+// If-Match compares strongly (RFC 9110): a weak tag never matches
+const IfMatch = z
+  .string()
+  .regex(/^(W\/)?"\d+"$/, "must be the ETag from your last read of this course")
+  .transform((tag) => (tag.startsWith("W/") ? "weak" : tag.slice(1, -1)));
+```
+
+The store does the comparison inside the write: update only where the stored version equals `ifVersion`. No row updated means someone saved first, which answers `412` with a code like `COURSE_CHANGED`. The client fetches again, reapplies its change, and retries. Every save sets the new `ETag`, so the client can save again without another read.
+
+- **428 vs 412**: 428 Precondition Required ([RFC 6585](https://www.rfc-editor.org/rfc/rfc6585)) means "you forgot the header". 412 Precondition Failed means "your copy is stale". Different fixes, so different statuses.
+- **Weak ETags never match `If-Match`.** A weak tag (`W/"5"`) says "equivalent", not "identical". Strong comparison is the rule, so treat it as a version that does not exist.
+- **A version column beats a content hash** for writes. The worked example uses the record's `updatedAt` in milliseconds.
+
+The worked example's [Lost updates: ETag and If-Match](https://jagreehal.github.io/production-api-design-patterns/http/lost-updates-etag-and-if-match/) walks through the full flow.
 
 | Header | Use Case |
 |--------|----------|
@@ -1580,7 +1759,7 @@ const OrderResponse = z.object({
 // Business Logic: fn(args, deps) → Result, wrapped with trace()
 // ─────────────────────────────────────────────────────────────
 
-type OrderError = 'OUT_OF_STOCK' | 'INVALID_PRODUCT' | 'DB_ERROR';
+type OrderError = { type: 'OUT_OF_STOCK' } | { type: 'INVALID_PRODUCT' } | { type: 'DB_ERROR' };
 
 const createOrderWorkflow = trace(
   { name: "createOrderWorkflow" },
@@ -1589,8 +1768,8 @@ const createOrderWorkflow = trace(
     deps: OrderDeps
   ): AsyncResult<Order, OrderError> => {
     const product = await deps.db.findProduct(args.productId);
-    if (!product) return err('INVALID_PRODUCT');
-    if (product.stock < args.quantity) return err('OUT_OF_STOCK');
+    if (!product) return err({ type: 'INVALID_PRODUCT' });
+    if (product.stock < args.quantity) return err({ type: 'OUT_OF_STOCK' });
 
     const order = await deps.db.createOrder({
       id: crypto.randomUUID(),
@@ -1607,13 +1786,13 @@ const createOrderWorkflow = trace(
 // Handler: Thin translation layer (HTTP ↔ domain)
 // ─────────────────────────────────────────────────────────────
 
-export const createOrder = os
+export const createOrder = os.$context<AppContext>()
   .use(authMiddleware)              // 1. Authentication
   .use(rateLimiter)                 // 2. Rate limiting
   .input(CreateOrderInput)          // 3. Input validation (Zod)
   .output(OrderResponse)            // 4. Output validation (strips extra fields)
   .handler(async ({ input, context }) => {
-    const { logger, requestId, user, req } = context as AppContext;
+    const { requestId, user, req } = context as AppContext;
 
     // 5. Reject during shutdown (503)
     if (isShuttingDown) {
@@ -1632,11 +1811,15 @@ export const createOrder = os
       });
     }
 
-    // 7. Check idempotency (prevent duplicate orders on retry)
-    const cached = await deps.idempotencyStore.get(idempotencyKey);
-    if (cached) {
-      logger.info({ idempotencyKey }, "Returning cached response");
-      return cached.response;
+    // 7. Claim the key atomically (prevent duplicate orders on concurrent retries)
+    const claimed = await deps.idempotencyStore.claim(idempotencyKey, { ttl: 86400 });
+    if (!claimed) {
+      const cached = await deps.idempotencyStore.get(idempotencyKey);
+      if (cached?.response) {
+        logger.info({ idempotencyKey }, "Returning cached response");
+        return cached.response;
+      }
+      throw new ORPCError("CONFLICT", { status: 409, message: "A request with this Idempotency-Key is still in progress" });
     }
 
     // 8. Call business logic (traced, returns Result)
@@ -1648,7 +1831,8 @@ export const createOrder = os
 
     // 9. Map Result to HTTP with consistent error envelope
     if (!result.ok) {
-      logger.warn({ error: result.error, requestId }, "Order creation failed");
+      logger.warn({ error: result.error }, "Order creation failed");
+      await deps.idempotencyStore.release(idempotencyKey);  // Let the client retry
       throw new ORPCError(result.error, {
         status: errorToStatus[result.error] ?? 500,
         data: createErrorResponse(result.error, errorMessages[result.error], requestId),
@@ -1661,7 +1845,7 @@ export const createOrder = os
       createdAt: new Date(),
     }, { ttl: 86400 });
 
-    logger.info({ orderId: result.value.id, requestId }, "Order created");
+    logger.info({ orderId: result.value.id }, "Order created");
 
     // 11. Return (output schema validates and strips extra fields)
     return result.value;
@@ -1678,7 +1862,7 @@ export const createOrder = os
 
 3. **Define output schemas.** Control what goes out, prevent data leaks.
 
-4. **Consistent error envelopes.** Same JSON shape for all errors, with request ID for correlation.
+4. **Consistent error envelopes.** Same shape for all errors: RFC 9457 Problem Details with a stable `code` and request ID. Malformed JSON is a 400.
 
 5. **Two health endpoints.** Liveness (process alive) and readiness (can handle traffic, returns 503 when not).
 
@@ -1686,9 +1870,11 @@ export const createOrder = os
 
 7. **Idempotency for mutations.** Use idempotency keys for POST/PUT to prevent duplicates on retry.
 
-8. **Context flows through.** Request ID, logger, user: available everywhere.
+8. **Context carries data, not infrastructure.** Request ID (the trace id) and user travel in context. The logger is imported, and trace correlation comes from the active span.
 
-9. **Document automatically.** OpenAPI generated from code, not maintained separately.
+9. **Document automatically.** OpenAPI generated from code and committed. A test fails on drift; CI fails on breaking changes.
+
+10. **Require If-Match on updates.** ETag on every read and write; no `If-Match` is 428, a stale one is 412.
 
 ---
 
@@ -1753,14 +1939,15 @@ Each pattern builds on the one before it.
 | Input validation | Zod schemas | Framework boundary |
 | Output validation | Response schemas | Framework boundary |
 | Error handling | Result → ORPCError | Handler |
-| Error format | Consistent envelope + RFC 7807 | All error responses |
+| Error format | RFC 9457 Problem Details + stable `code` | All error responses |
 | Authentication | Middleware | Before handler |
 | Authorization | Role checks | Middleware or handler |
 | Rate limiting | Middleware + Retry-After | Before handler |
 | Idempotency | Idempotency-Key header | Create/mutate endpoints |
 | Pagination | Cursor-based | List endpoints |
-| Caching | ETag, Cache-Control | GET endpoints |
-| Logging | Request-scoped logger | Context |
+| Caching | ETag, Cache-Control, Vary: Authorization | GET endpoints |
+| Lost updates | ETag + required If-Match (428/412) | PUT/PATCH endpoints |
+| Logging | Module-singleton pino logger, trace ids via instrumentation | Imported |
 | Tracing | OpenTelemetry | Context + trace() |
 | Health | /health (200), /ready (200/503) | Dedicated endpoints |
 | Shutdown | SIGTERM + Promise.race | Process level |

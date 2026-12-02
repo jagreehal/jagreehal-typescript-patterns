@@ -137,9 +137,15 @@ For POST/PUT mutations, require `Idempotency-Key` header:
 ```typescript
 const idempotencyKey = req.headers.get('idempotency-key');
 if (!idempotencyKey) throw new ORPCError("MISSING_IDEMPOTENCY_KEY", { status: 400, ... });
-const existing = await deps.idempotencyStore.get(idempotencyKey);
-if (existing) return existing.response;  // Return cached response
+// Claim the key atomically (SET NX, a unique insert): a get-then-set lets two concurrent retries both run
+const claimed = await deps.idempotencyStore.claim(idempotencyKey, { ttl: 86400 });
+if (!claimed) {
+  const existing = await deps.idempotencyStore.get(idempotencyKey);
+  if (existing?.response) return existing.response;  // Return cached response
+  throw new ORPCError("CONFLICT", { status: 409, ... });  // First request still in flight
+}
 // ... process, then cache: deps.idempotencyStore.set(idempotencyKey, { response, createdAt }, { ttl: 86400 });
+// On failure, release the claim so the client can retry
 ```
 
 ## Cursor Pagination
@@ -162,11 +168,21 @@ Prefer cursor over offset: stable results, no skipped items, better DB performan
 
 ```typescript
 const etag = `"${crypto.createHash('md5').update(stableStringify(data)).digest('hex')}"`;
-if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304 });
-// Set headers: ETag, Cache-Control: private|public|no-store
+if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { ETag: etag } });
+// Set headers on 200 and 304 alike: ETag, Cache-Control: private|public|no-store
 ```
 
 Use stable JSON stringification or hash a canonical field like `updatedAt`.
+
+## Work After the Response
+
+Some callers need an answer faster than the work takes: Slack expects 200 within 3 seconds, and planning a reply with a model takes a minute. Answer first, then do the work in the background, and treat that background work as a first-class path:
+
+- **On serverless, hand the promise to `waitUntil`, or it never runs.** The platform may freeze the function once the response is sent. Read `waitUntil` at the entry point, where the request context certainly exists, and pass it down as a dep. A helper that looks it up later from async-local storage can find no context and silently do nothing.
+- **Give it its own span and an outcome log.** No request span covers it.
+- **Catch everything, including defects,** and report the failure somewhere a person sees it (the thread, a log line with the trace id). A rejected background promise is lost.
+- **Flush telemetry when it ends** (see ts-opentelemetry).
+- **Expect retries.** A provider that saw a slow 200, or none, sends the event again. Deduplicate by its event id.
 
 ## Rules
 
@@ -180,3 +196,4 @@ Use stable JSON stringification or hash a canonical field like `updatedAt`.
 8. Use cursor-based pagination for list endpoints.
 9. One file per route, co-located tests, factory functions with explicit deps.
 10. Never expose internal details in error messages. Log internally, return safe messages.
+11. Work after the response goes through a `waitUntil` passed in from the entry point, with its own span, outcome log and error reporting.

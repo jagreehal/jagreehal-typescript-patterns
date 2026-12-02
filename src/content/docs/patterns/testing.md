@@ -44,7 +44,7 @@ class UserService {
 Now you want to test it. The instinct is to reach for `vi.mock`:
 
 ```typescript
-import { vi, describe, it, expect } from 'vitest';
+import { vi, describe, it, expect, type Mocked } from 'vitest';
 import { UserService } from './UserService';
 import { Database } from './Database';
 import { Mailer } from './Mailer';
@@ -56,10 +56,10 @@ describe('UserService', () => {
   it('creates a user and sends welcome email', async () => {
     const mockUser = { id: '1', name: 'Alice', email: 'alice@test.com' };
 
-    const mockDb = new Database() as jest.Mocked<Database>;
+    const mockDb = new Database() as Mocked<Database>;
     mockDb.save.mockResolvedValue(mockUser);
 
-    const mockMailer = new Mailer() as jest.Mocked<Mailer>;
+    const mockMailer = new Mailer() as Mocked<Mailer>;
     mockMailer.sendWelcome.mockResolvedValue(undefined);
 
     const service = new UserService(mockDb, mockMailer);
@@ -104,7 +104,7 @@ You read the docs, try `vi.hoisted()`, and add workarounds. Then a coworker asks
 
 Mocks are global by default. One test's mock can leak into another. You need `vi.clearAllMocks()` or `vi.resetAllMocks()` in `beforeEach`, and you have to remember which one clears what.
 
-Your test passes locally but fails in CI. You add `--runInBand` to run tests sequentially. The test takes 3x longer but at least it's consistent. You've traded correctness for performance because of invisible shared state.
+Your test passes locally but fails in CI. You add `--no-file-parallelism` to run test files sequentially. The test takes 3x longer but at least it's consistent. You've traded correctness for performance because of invisible shared state.
 
 ### 4. Type Erosion
 
@@ -338,14 +338,14 @@ Creating mock objects by hand works, but you lose type safety. If you forget a m
 
 ```typescript
 import { describe, it, expect } from 'vitest';
-import { mock } from 'vitest-mock-extended';
+import { mockDeep } from 'vitest-mock-extended';
 import { createUser, CreateUserDeps } from './createUser';
 
 describe('createUser', () => {
   it('creates a user and sends welcome email', async () => {
     const mockUser = { id: '1', name: 'Alice', email: 'alice@test.com' };
 
-    const deps = mock<CreateUserDeps>();
+    const deps = mockDeep<CreateUserDeps>();
     deps.db.save.mockResolvedValue(mockUser);
 
     const result = await createUser({ name: 'Alice', email: 'alice@test.com' }, deps);
@@ -356,7 +356,7 @@ describe('createUser', () => {
 });
 ```
 
-`mock<CreateUserDeps>()` creates an object that:
+`mockDeep<CreateUserDeps>()` creates an object that:
 
 - Has all the methods from `CreateUserDeps`
 - Each method is a `vi.fn()` mock

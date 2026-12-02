@@ -213,6 +213,7 @@ type Role = (typeof ROLES)[number];
 
 // Now you can validate at runtime and get type safety:
 function isRole(value: string): value is Role {
+  // SAFETY: widening to readonly string[] only loosens the element type for includes()
   return (ROLES as readonly string[]).includes(value);
 }
 ```
@@ -221,7 +222,7 @@ function isRole(value: string): value is Role {
 
 ## Enforcing Type-Only Imports
 
-One compiler flag enforces the `fn(args, deps)` pattern from [Functions Over Classes](..//functions).
+One compiler flag supports the `fn(args, deps)` pattern from [Functions Over Classes](..//functions).
 
 The pattern: import infrastructure only as *types*, never at runtime. Your functions receive infrastructure through `deps`.
 
@@ -253,9 +254,7 @@ Enable `verbatimModuleSyntax` to enforce this:
 }
 ```
 
-Now TypeScript *forces* you to use `import type` for types. If you try to import a runtime value from infrastructure, the compiler errors. You can't couple your business logic to infrastructure by accident.
-
-The compiler enforces the separation that makes your functions testable.
+Now TypeScript *forces* you to use `import type` for types, and a type-only import is erased, so it never loads infrastructure at runtime. It does not stop a runtime import: `import { db } from '../infra/database'` still compiles. Blocking that takes a lint rule (`no-restricted-imports`, in the [Oxlint chapter](../lint)).
 
 ---
 

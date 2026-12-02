@@ -23,22 +23,22 @@ The obvious solution is to sprinkle logs everywhere:
 
 ```typescript
 async function getUser(args: { userId: string }, deps: GetUserDeps) {
-  deps.logger.info(`getUser called with userId=${args.userId}`);
+  logger.info(`getUser called with userId=${args.userId}`);
   const startTime = Date.now();
 
   try {
     const user = await deps.db.findUser(args.userId);
 
     if (!user) {
-      deps.logger.warn(`User not found: ${args.userId}`);
-      return err('NOT_FOUND');
+      logger.warn(`User not found: ${args.userId}`);
+      return err({ type: 'NOT_FOUND' });
     }
 
-    deps.logger.info(`getUser succeeded in ${Date.now() - startTime}ms`);
+    logger.info(`getUser succeeded in ${Date.now() - startTime}ms`);
     return ok(user);
   } catch (error) {
-    deps.logger.error(`getUser failed: ${error}`);
-    return err('DB_ERROR');
+    logger.error(`getUser failed: ${error}`);
+    return err({ type: 'DB_ERROR' });
   }
 }
 ```
@@ -52,7 +52,7 @@ Half of it is logging. The business logic (find user, return it) is buried under
 The logging has a second problem:
 
 ```typescript
-deps.logger.info(`getUser called with userId=${args.userId}`);
+logger.info(`getUser called with userId=${args.userId}`);
 ```
 
 This is **unstructured logging**. The userId is buried in a string. You can't query it, filter by it, or aggregate on it without parsing text.
@@ -60,8 +60,10 @@ This is **unstructured logging**. The userId is buried in a string. You can't qu
 **Structured logging** emits JSON with typed fields:
 
 ```typescript
-deps.logger.info({ userId: args.userId, action: 'getUser' }, 'getUser called');
+logger.info({ userId: args.userId, action: 'getUser' }, 'getUser called');
 ```
+
+Object first, constant message. `logger.info('getUser called', { userId })` looks structured, but pino drops the object in that order.
 
 Which produces:
 
@@ -108,7 +110,7 @@ logger.info({ event: 'login', user: req.body });
 import pino from 'pino';
 
 const logger = pino({
-  redact: ['password', 'apiKey', 'token', '*.secret', 'user.email'],
+  redact: ['*.password', '*.apiKey', '*.token', '*.secret', 'user.email'], // 'password' alone matches only a top-level key
 });
 
 logger.info({ event: 'login', user: req.body });
@@ -156,20 +158,10 @@ ctx.setAttribute('auth.token', req.headers.authorization);  // 😱 Token in tra
 ```typescript
 const SENSITIVE_KEYS = ['password', 'token', 'apiKey', 'secret', 'authorization'];
 
-function sanitizeAttributes(attrs: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(attrs).map(([key, value]) => {
-      const isSensitive = SENSITIVE_KEYS.some(k =>
-        key.toLowerCase().includes(k.toLowerCase())
-      );
-      return [key, isSensitive ? '[REDACTED]' : value];
-    })
-  );
-}
-
 init({
   service: 'my-service',
-  attributeFilter: sanitizeAttributes,
+  // A key matching any pattern has its whole value replaced with '[REDACTED]'
+  attributeRedactor: { keyPatterns: SENSITIVE_KEYS.map((k) => new RegExp(k, 'i')) },
 });
 ```
 
@@ -225,10 +217,11 @@ You want tracing without the setup pain.
 [autotel](https://github.com/jagreehal/autotel) eliminates the OpenTelemetry boilerplate. Instead of configuring SDKs, exporters, and instrumentations, you get a `trace()` function that wraps your functions with automatic spans:
 
 ```typescript
-import { trace, type TraceContext } from 'autotel';
+import { trace, ctx } from 'autotel';
 
 const getUser = trace(
-  (ctx: TraceContext) => async (
+  'getUser',
+  async (
     args: { userId: string },
     deps: GetUserDeps
   ) => {
@@ -237,7 +230,7 @@ const getUser = trace(
     const user = await deps.db.findUser(args.userId);
     if (!user) {
       ctx.setStatus({ code: 2, message: 'User not found' });
-      return err('NOT_FOUND');
+      return err({ type: 'NOT_FOUND' });
     }
 
     ctx.setStatus({ code: 1 }); // OK
@@ -274,8 +267,9 @@ The pattern:
 
 ```typescript
 const myFunction = trace(
-  (ctx) => async (args, deps) => {
-    // ctx: TraceContext - for span attributes and status
+  'myFunction',
+  async (args, deps) => {
+    // ctx: the ambient TraceContext of the span trace() opened, imported from autotel
     // args: your input
     // deps: your dependencies
 
@@ -311,7 +305,7 @@ function trace<Args, Deps, R>(
       span.end();
       return result;
     } catch (error) {
-      span.recordException(error);
+      span.recordException(error instanceof Error ? error : String(error));
       span.end();
       throw error;
     }
@@ -345,9 +339,9 @@ describe('getUser', () => {
 });
 ```
 
-You don't mock the tracer or add special setup. When tracing is disabled (no OpenTelemetry endpoint), `trace()` is a no-op wrapper. Your tests run against the same function signature as before.
+You don't mock the tracer or the logger, or add special setup. Assert the outcome, never that a log line was written. When tracing is disabled (no OpenTelemetry endpoint), `trace()` is a no-op wrapper. Your tests run against the same function signature as before.
 
-The same holds for `ctx`: with no active span it no-ops rather than throws, so instrumentation cannot be the thing that fails a request. If a test does need to assert on what you recorded (the `gen_ai` attributes in [Point-in-Time Capture](../point-in-time-capture), say), autotel ships `createMemoryExporter()` from `autotel/testing`, which returns spans as plain objects you can `find` on. Use it when the attribute is the behaviour under test.
+The same holds for `ctx`: with no active span it no-ops rather than throws, so instrumentation cannot be the thing that fails a request. If a test does need to assert on what you recorded (the `gen_ai` attributes in [Point-in-Time Capture](../point-in-time-capture), say), autotel ships `createMemoryExporter()` from `autotel/testing`, which returns spans as plain objects you can `find` on. Use it when the attribute is the behaviour under test. For the few telemetry contracts something reads (span status that sampling keeps, span names, metric names that dashboards query), `createTraceCollector()` from the same module gives you `collector.expectSpan('payment.charge')` to check status and attributes on the paths that matter.
 
 ---
 
@@ -357,7 +351,8 @@ When traced functions call other traced functions, spans nest automatically:
 
 ```typescript
 const createOrder = trace(
-  (ctx) => async (args: CreateOrderArgs, deps: CreateOrderDeps) => {
+  'createOrder',
+  async (args: CreateOrderArgs, deps: CreateOrderDeps) => {
     ctx.setAttribute('order.userId', args.userId);
 
     // These create child spans automatically
@@ -390,7 +385,8 @@ Your Result types map to span status:
 
 ```typescript
 const getUser = trace(
-  (ctx) => async (args: { userId: string }, deps: GetUserDeps) => {
+  'getUser',
+  async (args: { userId: string }, deps: GetUserDeps) => {
     ctx.setAttribute('user.id', args.userId);
 
     const result = await getUserCore(args, deps);
@@ -449,7 +445,7 @@ This separation keeps your core logic pure and testable at scale.
 ## Real Example
 
 ```typescript
-import { init, trace, track, type TraceContext } from 'autotel';
+import { init, trace, track, ctx } from 'autotel';
 import { run } from 'awaitly';
 
 // Initialize once at startup
@@ -461,7 +457,6 @@ init({
 // Types
 type CreateOrderDeps = {
   db: Database;
-  logger: Logger;
   processPayment: typeof processPayment;
   sendNotification: typeof sendNotification;
 };
@@ -473,28 +468,29 @@ type CreateOrderArgs = {
 
 // Traced function
 const createOrder = trace(
-  (ctx: TraceContext) => async (
+  'createOrder',
+  async (
     args: CreateOrderArgs,
     deps: CreateOrderDeps
   ) => {
     const { userId, items } = args;
-    const { db, logger, processPayment, sendNotification } = deps;
+    const { db, processPayment, sendNotification } = deps;
 
     // Set span attributes
     ctx.setAttribute('order.userId', userId);
     ctx.setAttribute('order.itemCount', items.length);
 
-    return run(async ({ step }) => {
+    const result = await run(async ({ step }) => {
       // awaitly emits a child span per step, nested under this one
       const total = await step('calculateTotal', () => calculateTotal({ items }, { db }));
       const payment = await step('processPayment', () =>
-        processPayment({ userId, amount: total }, { db, logger })
+        processPayment({ userId, amount: total }, { db })
       );
 
       const order = await step.try(
         'saveOrder',
         () => db.saveOrder({ userId, items, total, paymentId: payment.id }),
-        { error: 'DB_ERROR' as const }
+        { error: { type: 'DB_ERROR' } }
       );
 
       // Track business event
@@ -505,9 +501,12 @@ const createOrder = trace(
         itemCount: items.length,
       });
 
-      ctx.setStatus({ code: 1 }); // OK
       return order;
     });
+
+    // Outside run(): inside it the active span, and so ctx, is awaitly's run span
+    ctx.setStatus({ code: result.ok ? 1 : 2 });
+    return result;
   }
 );
 ```
@@ -559,15 +558,15 @@ The wrapper traces every call, so handlers need no manual span management.
 ## The Pattern
 
 ```typescript
-// 1. Define deps type (unchanged)
+// 1. Define deps type (unchanged; the logger is imported, not a dep)
 type MyFunctionDeps = {
   db: Database;
-  logger: Logger;
 };
 
 // 2. Wrap with trace(), keep deps explicit
 const myFunction = trace(
-  (ctx: TraceContext) => async (
+  'myFunction',
+  async (
     args: { /* args */ },
     deps: MyFunctionDeps
   ) => {
@@ -618,6 +617,22 @@ For custom business attributes, follow the naming convention: `{domain}.{attribu
 
 Two more rules bite in production. Do not guess a name when a convention exists: whoever built the dashboard on the conventions sees your homegrown key as an empty panel and concludes it never happened. And bucket high-cardinality values at instrumentation time (`order.value_band: '100-500'` alongside the raw number), because you cannot group a cohort by a field that is unique per request.
 
+The same goes for span names. Name HTTP server spans by route template (`GET /v1/courses/:id`), never by raw URL (`GET /v1/courses/8f3a...`), or every request gets its own span name and `http.route` is useless for grouping. With Express 5, hand the matched route to autotel from a diagnostics-channel subscriber:
+
+```typescript
+import { setHttpServerRoute } from 'autotel';
+import { subscribeTracingChannel } from 'autotel/diagnostics';
+
+subscribeTracingChannel<{ req: { baseUrl: string }; route: string }>('express.router.request', {
+  start: ({ req, route }) => {
+    if (route === '/') return; // app.use() middleware reports '/'
+    setHttpServerRoute(req.baseUrl + route);
+  },
+});
+```
+
+The server span records `http.route` and is named after it. Nothing patches Express, so load order does not matter.
+
 ---
 
 ## Quick Setup
@@ -629,7 +644,7 @@ npm install autotel
 ```
 
 ```typescript
-import { init, trace, track } from 'autotel';
+import { init, trace, track, ctx } from 'autotel';
 
 // Initialize once - that's it
 init({
@@ -639,8 +654,8 @@ init({
 });
 
 // Wrap functions
-const myFunction = trace((ctx) => async (args, deps) => {
-  // Your code here
+const myFunction = trace('myFunction', async (args, deps) => {
+  // Your code here; read the span through the imported ctx
 });
 ```
 
@@ -669,34 +684,65 @@ init({
 
 ---
 
+## Trust Incoming Trace Context Only From Your Edge
+
+OpenTelemetry's HTTP instrumentation honours any `traceparent` a request carries. On a public API that means any caller picks the trace its request lands in. It can choose trace ids, hide a request inside someone else's trace, set the sampled flag to force its requests to be kept, and send `baggage` your code may read.
+
+A trace header is input like any other. Trust it only when something you control wrote it.
+
+```typescript
+// ❌ Default: the caller's traceparent becomes your span's parent
+init({ service: 'catalogue-api', instrumentations: [new HttpInstrumentation()] });
+
+// ✅ Drop the W3C headers before the server span starts, unless a trusted gateway sets them
+function dropIncomingTrace(request: IncomingMessage) {
+  delete request.headers.traceparent;
+  delete request.headers.tracestate;
+  delete request.headers.baggage;
+  return {};
+}
+
+init({
+  service: 'catalogue-api',
+  instrumentations: [
+    new HttpInstrumentation(
+      process.env.TRUST_INCOMING_TRACE === 'true' ? {} : { startIncomingSpanHook: dropIncomingTrace },
+    ),
+  ],
+});
+```
+
+`startIncomingSpanHook` runs before the instrumentation reads the trace headers, so every request starts a trace of its own. Set `TRUST_INCOMING_TRACE=true` only behind a gateway that ignores the client's header and starts the trace itself. The worked example's Kong config does that (`propagation.extract: []`, `inject: [w3c]`), so Node's spans join Kong's. The flag is read straight from `process.env`, not through validated config, because instrumentation loads before config resolves.
+
+A `trustIncomingTraceContext` option for autotel's `init()` is in progress upstream. Until it ships, the hook above is the way to do it. See [Traces start in the caller](https://jagreehal.github.io/production-api-design-patterns/operations/traces-start-in-the-caller/) for the full reasoning, including where sampling moves once a gateway starts the trace.
+
+---
+
 ## Log-to-Trace Correlation
 
 A common pitfall: you find a slow trace in Jaeger, but you can't find the corresponding detailed logs in your log aggregator. Traces and logs don't "talk" to each other.
 
-**The Correlation Pattern:** Ensure your logger automatically includes the current `traceId` and `spanId` in every log message:
+**The Correlation Pattern:** Every log line should carry the current `trace_id` and `span_id`. Let autotel's pino instrumentation add them; don't add them by hand:
 
 ```typescript
-import { context, trace } from '@opentelemetry/api';
+// instrumentation.ts, loaded before the app
+init({
+  service: 'my-service',
+  autoInstrumentations: ['http', 'pino'],
+  logs: true, // export pino records as OTLP logs
+});
+
+// logger.ts, a module singleton imported after init()
 import pino from 'pino';
+export const logger = pino({ redact: ['password', 'apiKey', 'token'] });
 
-function createCorrelatedLogger() {
-  const baseLogger = pino({ /* your config */ });
-
-  return {
-    info: (obj: object, msg?: string) => {
-      const span = trace.getSpan(context.active());
-      const spanContext = span?.spanContext();
-
-      baseLogger.info({
-        ...obj,
-        traceId: spanContext?.traceId,
-        spanId: spanContext?.spanId,
-      }, msg);
-    },
-    // ... other log levels
-  };
-}
+// anywhere: no logger in deps, no trace id passed around
+logger.info({ orderId: args.orderId }, 'Processing order');
 ```
+
+- The logger is imported, never injected through `deps`, and there's no per-request child logger to thread through calls. The active span supplies the context.
+- Create the logger after `init()`. pino is patched as it loads, so a logger built earlier writes lines with no trace id; autotel warns at startup.
+- Without the instrumentation (an unsupported logger), read the active span with `@opentelemetry/api` and add the ids in a pino `mixin`, once, in the logger module.
 
 Now every log line includes tracing context:
 
@@ -705,8 +751,8 @@ Now every log line includes tracing context:
   "level": "info",
   "msg": "Processing order",
   "orderId": "order-123",
-  "traceId": "abc123def456...",
-  "spanId": "789xyz..."
+  "trace_id": "abc123def456...",
+  "span_id": "789xyz..."
 }
 ```
 
@@ -786,14 +832,13 @@ WHERE duration_ms > 200
 autotel supports canonical log lines with a single configuration option:
 
 ```typescript
-import { init, trace, setUser, httpServer } from 'autotel';
+import { init, trace, ctx, setUser, httpServer } from 'autotel';
 import pino from 'pino';
 
 const logger = pino({ level: 'info' });
 
 init({
   service: 'checkout-api',
-  logger,
   canonicalLogLines: {
     enabled: true,
     rootSpansOnly: true, // One log per request, not per span
@@ -802,10 +847,12 @@ init({
 });
 ```
 
+`canonicalLogLines.logger` is where the app logger goes. Don't also pass it as `init({ logger })`: that option only receives autotel's own diagnostics.
+
 Then accumulate context throughout your request:
 
 ```typescript
-const processCheckout = trace((ctx) => async (req: CheckoutRequest) => {
+const processCheckout = trace('processCheckout', async (req: CheckoutRequest) => {
   // User context (setUser adds standard user.id attribute)
   setUser(ctx, { id: req.userId, email: user.email });
 
@@ -867,11 +914,13 @@ For a complete working example, see the [autotel canonical logs example](https:/
 1. **Use structured logging.** JSON fields, not string interpolation. Use Pino with redaction for both logs and span attributes.
 2. **Wrap with trace().** Observability is orthogonal to business logic (Observer pattern).
 3. **Use semantic conventions.** Standard attribute names (`user.id`, `http.method`) enable automatic backend correlation.
-4. **Correlate logs and traces.** Include `traceId` and `spanId` in every log message.
+4. **Correlate logs and traces.** Let the pino instrumentation add `trace_id` and `span_id` to every line, with the logger as a module singleton created after `init()`. Never pass a logger or trace id through deps.
 5. **Emit canonical log lines.** One wide event per request with all context. Optimize for querying, not writing.
 6. **Map Result to span status.** ok = success, err = failure.
 7. **Nested traces work automatically.** No manual context passing.
-8. **Tests don't change.** trace() is transparent when tracing is disabled.
+8. **Tests don't change.** trace() is transparent when tracing is disabled. Don't assert on log calls; check span status, names and metric names with the trace collector only where something reads them.
+9. **Trust incoming trace context only from your edge.** Drop `traceparent`, `tracestate` and `baggage` unless a gateway you control set them.
+10. **Name server spans by route template.** `GET /v1/courses/:id`, not the raw URL.
 
 ---
 

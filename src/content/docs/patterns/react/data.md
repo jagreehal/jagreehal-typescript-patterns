@@ -317,7 +317,7 @@ export default async function UserPage({ params }: { params: { id: string } }) {
   );
 }
 
-// Client component in same file or app/users/[id]/UserProfileClient.tsx
+// Client component in its own file, app/users/[id]/UserProfileClient.tsx ('use client' marks a whole module)
 'use client';
 
 import { useRouter } from 'next/navigation';
@@ -332,7 +332,7 @@ function UserProfileClient({ userId }: { userId: string }) {
     onEdit: () => router.push(`/users/${userId}/edit`),
   };
 
-  if (!user) return null;  // Suspense handles loading
+  if (!user) return null;  // Prefetched, so rarely hit: useQuery does not suspend
 
   return <UserProfileView user={user} handlers={handlers} />;
 }

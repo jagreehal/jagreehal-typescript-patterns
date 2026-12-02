@@ -42,7 +42,7 @@ Use provider sandbox environments with magic values for deterministic responses.
 | Stripe     | Payment method ID | `pm_card_chargeDeclined`                 |
 | Worldpay   | Cardholder name   | `REFUSED33` -> CARD_EXPIRED              |
 | PayPal     | Amount/field      | Specific amount triggers error           |
-| Adyen      | Test card number  | `4111111111111111` (declined)            |
+| Adyen      | Cardholder name   | `DECLINED` -> Refused                    |
 
 In CI, keep sandbox tests small (smoke-level) and push error-path coverage to MSW/nock to avoid rate limits.
 
@@ -107,6 +107,36 @@ Use MSW/nock to simulate scenarios impossible to trigger reliably against real s
 | Node.js only                      | Nock or MSW    |
 | Your own database/cache           | Real instance + stubs with Faker |
 
+## Inbound Webhooks (Slack, Stripe, GitHub)
+
+Test the whole inbound path in-process: build the request the provider sends, sign it the way the provider signs it, and let MSW answer the provider's API calls your handler makes back.
+
+```typescript
+const signed = (body: string) => {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = `v0=${createHmac('sha256', SIGNING_SECRET).update(`v0:${timestamp}:${body}`).digest('hex')}`;
+  return new Request('https://example.test/slack/events', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature },
+    body,
+  });
+};
+
+const posted: URLSearchParams[] = [];
+const server = setupServer(
+  http.post('https://slack.com/api/chat.postMessage', async ({ request }) => {
+    posted.push(new URLSearchParams(await request.text()));
+    return HttpResponse.json({ ok: true, ts: '1.1' });
+  }),
+);
+server.listen({ onUnhandledRequest: 'error' });
+```
+
+- Assert on what reached the provider (the posted message and its content), not on your function's return value.
+- Include a forged signature scenario: 401 and nothing posted.
+- Fail on unhandled requests. It shows calls you did not know the SDK makes (a `users.info` lookup), which would otherwise hang a test or reach the real API.
+- Replace slow, paid dependencies behind the webhook (a model call) with a fake at the dependency boundary, not with MSW on the model's HTTP API.
+
 ## Rules
 
 1. Use stubs (Faker + real DB) for infrastructure you control.
@@ -115,3 +145,5 @@ Use MSW/nock to simulate scenarios impossible to trigger reliably against real s
 4. Use Nock only if already in the codebase or Node-only is fine.
 5. Always test error paths: sandboxes and mocks let you reproduce failures on demand.
 6. These are integration tests, not E2E. They cover most scenarios without flakiness or cost.
+7. Test inbound webhooks in-process with a correctly signed request, MSW for the provider's API, and a forged-signature case.
+8. Fail on unhandled requests, so calls the SDK makes behind your back show up.

@@ -195,14 +195,14 @@ Functions follow `fn(args, deps)`:
 \`\`\`typescript
 async function createUser(
   args: { email: Email; name: string },
-  deps: { db: Database; logger: Logger }
+  deps: { db: Database; mailer: Mailer }
 ): Promise<Result<User, CreateUserError>> {
   // Business logic only - no framework imports
 }
 \`\`\`
 
 - Args: Validated input (branded types preferred)
-- Deps: Injected infrastructure
+- Deps: Injected infrastructure (the logger is imported, never a dep)
 - Returns: Result<T, E>, never throws
 ```
 
@@ -480,6 +480,17 @@ Do not present code with known issues "for review."
 Do not suppress a rule or add a cast to make lint pass.
 ```
 
+### Lint Before the Agent Stops
+
+A spec asks the agent to run the linter. A hook makes it happen. Claude Code, Codex and Cursor can each run a command when the agent ends its turn and hand the output back as the next instruction. Point that hook at the linter, scoped to the files `git status` shows as changed, and every turn ends with the agent fixing its own findings before you read a line.
+
+```bash
+pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs5
+pnpm exec auto-anti-slop   # writes the config, the baseline and the hooks
+```
+
+[auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) writes the hook into `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`, and a lint section into `AGENTS.md`. Two details keep the loop honest. The agent gets one retry, so a rule it cannot satisfy is logged rather than looped on forever. And findings in code that predates the preset sit in a committed baseline, so the hook reports only what this turn introduced. [Enforcing Patterns with Oxlint](../lint#lint-for-discarded-evidence) covers the rules themselves.
+
 ### The Verdict Comes From the Run
 
 An agent that grades its own homework converges on whatever it finds easy to claim. Delete the tests and "tests pass" is true. You fix this with a verdict the agent does not control, and no prompt gives you that.
@@ -609,7 +620,7 @@ All functions follow `fn(args, deps)`:
 \`\`\`typescript
 async function createOrder(
   args: { customerId: CustomerId; items: OrderItem[] },
-  deps: { db: Database; logger: Logger }
+  deps: { db: Database; paymentProvider: PaymentProvider }
 ): Promise<Result<Order, CreateOrderError>> {
   // Business logic only
 }
@@ -646,6 +657,7 @@ type CustomerId = z.infer<typeof CustomerIdSchema>;
 - Use vitest-mock-extended for typed mocks
 - No `vi.mock()` for application code
 - Test each error path explicitly
+- Assert outcomes, never log calls; don't mock the logger
 
 \`\`\`typescript
 import { mock } from 'vitest-mock-extended';
@@ -653,7 +665,7 @@ import { mock } from 'vitest-mock-extended';
 const mockDb = mock<Database>();
 mockDb.findCustomer.mockResolvedValue(null);
 
-const result = await createOrder(args, { db: mockDb, logger: mockLogger });
+const result = await createOrder(args, { db: mockDb, paymentProvider: mock<PaymentProvider>() });
 expect(result).toEqual(err({ type: 'CUSTOMER_NOT_FOUND', customerId: args.customerId }));
 \`\`\`
 

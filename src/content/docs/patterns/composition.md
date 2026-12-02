@@ -287,13 +287,11 @@ The [composition root](..//functions#where-does-this-live) is where you create c
 
 ```typescript
 // main.ts (composition root)
-const logger = createLogger(config.logging);
 const emailClient = createEmailClient(config.email);
 const smsClient = createSmsClient(config.sms);
 const auditDb = createAuditDb(config.database);
 
 const notificationService = createNotificationService({
-  logger,
   emailClient,
   smsClient,
   auditDb,
@@ -401,24 +399,22 @@ const sendEmail = createSendEmail({ emailClient });
 const sendEmailWithRetry = withRetry(sendEmail, 3);
 ```
 
-**Wrappers compose.** Want logging too? Inject the logger to stay consistent with [fn(args, deps)](..//functions):
+**Wrappers compose.** Want logging too? The logger is ambient infrastructure, not a dep (see [fn(args, deps)](..//functions)): the wrapper imports it and takes only what varies, the channel name:
 
 ```typescript
 // wrappers/logging.ts
-type Logger = {
-  info: (msg: string) => void;
-  error: (msg: string, err?: unknown) => void;
-};
+import { logger } from '../logger'; // module singleton (pino)
 
-export function withLogging(logger: Logger, name: string) {
+export function withLogging(name: string) {
   return (channel: SendChannel): SendChannel => {
     return async (args) => {
-      logger.info(`[${name}] Sending ${args.notification.id}`);
+      const fields = { channel: name, notificationId: args.notification.id };
+      logger.info(fields, 'Sending notification');
       try {
         await channel(args);
-        logger.info(`[${name}] Sent ${args.notification.id}`);
+        logger.info(fields, 'Sent notification');
       } catch (e) {
-        logger.error(`[${name}] Failed ${args.notification.id}`, e);
+        logger.error({ ...fields, err: e }, 'Notification failed');
         throw e;
       }
     };
@@ -428,16 +424,16 @@ export function withLogging(logger: Logger, name: string) {
 
 ```typescript
 // Compose: logging wraps retry wraps email
-const robustEmail = withLogging(logger, 'email')(withRetry(sendEmail, 3));
+const robustEmail = withLogging('email')(withRetry(sendEmail, 3));
 ```
 
 Each wrapper is independent. You can mix and match per channel:
 
 ```typescript
 const channels: SendChannel[] = [
-  withLogging(logger, 'email')(withRetry(sendEmail, 3)),
+  withLogging('email')(withRetry(sendEmail, 3)),
   withRetry(sendSms, 2),
-  withLogging(logger, 'audit')(sendAudit),
+  withLogging('audit')(sendAudit),
 ];
 ```
 
@@ -463,7 +459,6 @@ type NotificationServiceDeps = {
   emailClient: EmailClient;
   smsClient: SmsClient;
   auditDb: AuditDb;
-  logger: Logger;
   slackClient?: SlackClient;
   pushService?: PushService;
 };
@@ -474,9 +469,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   const sendAudit = createSendAudit({ auditDb: deps.auditDb });
 
   const channels: SendChannel[] = [
-    withLogging(deps.logger, 'email')(withRetry(sendEmail, 3)),
-    withLogging(deps.logger, 'sms')(withRetry(sendSms, 2)),
-    withLogging(deps.logger, 'audit')(sendAudit),
+    withLogging('email')(withRetry(sendEmail, 3)),
+    withLogging('sms')(withRetry(sendSms, 2)),
+    withLogging('audit')(sendAudit),
   ];
 
   return {
@@ -508,7 +503,7 @@ export function createSendPush(deps: SendPushDeps): SendChannel {
 // notification-service.ts (inside createNotificationService, after channels array)
 if (deps.pushService) {
   const sendPush = createSendPush({ pushService: deps.pushService });
-  channels.push(withLogging(deps.logger, 'push')(withRetry(sendPush, 2)));
+  channels.push(withLogging('push')(withRetry(sendPush, 2)));
 }
 ```
 

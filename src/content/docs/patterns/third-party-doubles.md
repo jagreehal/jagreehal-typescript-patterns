@@ -89,7 +89,7 @@ Different providers use different mechanisms, but the pattern is the same: use d
 | Stripe | Payment method ID | `pm_card_chargeDeclined` |
 | Worldpay | Cardholder name value | `REFUSED33` (in `cardHolderName` field) |
 | PayPal | Amount or field value | Specific amount triggers error |
-| Adyen | Test card number | `4111111111111111` (declined) |
+| Adyen | Cardholder name | `DECLINED` → Refused |
 | GoCardless | Test bank account | Fixed test account number |
 
 **Why sandboxes are best:**
@@ -251,7 +251,7 @@ describe('createCharge (integration)', () => {
 
 ### Option 3: Nock
 
-[Nock](https://github.com/nock/nock) is a Node.js-specific HTTP mocking library. It intercepts requests at a lower level than MSW.
+[Nock](https://github.com/nock/nock) is a Node.js-specific HTTP mocking library. Since v14 it intercepts through `@mswjs/interceptors`, the same layer MSW uses in Node.
 
 **Example:**
 
@@ -314,7 +314,7 @@ describe('createCharge (integration)', () => {
 | Feature | Nock | MSW |
 |---------|------|-----|
 | Environment | Node.js only | Node.js + Browser |
-| Interception level | Lower (http/https modules) | Higher (fetch/XHR) |
+| Interception level | http/https modules, and `fetch` from v14 | http/https, `fetch` and XHR in Node; a Service Worker in the browser |
 | Setup complexity | Simple | Slightly more setup |
 | Type safety | Manual | Better with TypeScript |
 

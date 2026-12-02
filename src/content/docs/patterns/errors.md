@@ -67,7 +67,7 @@ async function processUser(args, deps) {
     return await saveUser(enriched, deps);
   } catch (error) {
     // Which step failed? Was it recoverable? Who knows.
-    logger.error('processUser failed', { error });
+    logger.error({ err: error }, 'processUser failed');
     throw error;
   }
 }
@@ -109,7 +109,7 @@ Functions can communicate failure through their return type instead:
 async function getUser(
   args: { userId: string },
   deps: GetUserDeps
-): Promise<Result<User, 'NOT_FOUND' | 'DB_ERROR'>> {
+): Promise<Result<User, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }>> {
   //...
 }
 ```
@@ -117,11 +117,11 @@ async function getUser(
 Now the signature tells the truth:
 
 - Success: you get a `User`
-- Failure: either `'NOT_FOUND'` or `'DB_ERROR'`
+- Failure: either `{ type: 'NOT_FOUND' }` or `{ type: 'DB_ERROR' }`
 
 No hidden control flow, and the type system documents what can go wrong.
 
-Months later, someone adds a new error case: `'RATE_LIMITED'`. The type changes to `'NOT_FOUND' | 'DB_ERROR' | 'RATE_LIMITED'`. Every `switch` statement that handles these errors gets a TypeScript error: "Property 'RATE_LIMITED' is not handled." You can't forget the new case, because the compiler flags every call site.
+Months later, someone adds a new error case: `{ type: 'RATE_LIMITED' }`. The union grows to include it. Every `switch` statement that handles these errors gets a TypeScript error: "Property 'RATE_LIMITED' is not handled." You can't forget the new case, because the compiler flags every call site.
 
 ```mermaid
 graph LR
@@ -159,15 +159,15 @@ graph LR
 ```typescript
 import { ok, err, type AsyncResult } from 'awaitly';
 
-const divide = async (a: number, b: number): AsyncResult<number, 'DIVIDE_BY_ZERO'> =>
-  b === 0 ? err('DIVIDE_BY_ZERO') : ok(a / b);
+const divide = async (a: number, b: number): AsyncResult<number, { type: 'DIVIDE_BY_ZERO' }> =>
+  b === 0 ? err({ type: 'DIVIDE_BY_ZERO' }) : ok(a / b);
 
 const result = await divide(10, 2);
 
 if (result.ok) {
   result.value; // number
 } else {
-  result.error; // 'DIVIDE_BY_ZERO', and TypeScript knows that's the only option
+  result.error.type; // 'DIVIDE_BY_ZERO', and TypeScript knows that's the only option
 }
 ```
 
@@ -197,13 +197,13 @@ import { ok, err, type AsyncResult } from 'awaitly';
 async function getUser(
   args: { userId: string },
   deps: GetUserDeps
-): AsyncResult<User, 'NOT_FOUND' | 'DB_ERROR'> {
+): AsyncResult<User, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }> {
   try {
     const user = await deps.db.findUser(args.userId);
-    if (!user) return err('NOT_FOUND');
+    if (!user) return err({ type: 'NOT_FOUND' });
     return ok(user);
   } catch {
-    return err('DB_ERROR');
+    return err({ type: 'DB_ERROR' });
   }
 }
 ```
@@ -214,8 +214,8 @@ And using them:
 const result = await getUser({ userId: '123' }, deps);
 
 if (!result.ok) {
-  // TypeScript knows result.error is 'NOT_FOUND' | 'DB_ERROR'
-  console.log('Failed:', result.error);
+  // TypeScript knows result.error is { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }
+  console.log('Failed:', result.error.type);
   return;
 }
 
@@ -266,18 +266,18 @@ import { run, ok, err, type AsyncResult } from 'awaitly';
 type User = { id: string; name: string };
 type Order = { id: number; total: number };
 
-const getUser = async (id: string): AsyncResult<User, 'NOT_FOUND'> =>
-  id === '1' ? ok({ id: '1', name: 'Alice' }) : err('NOT_FOUND');
+const getUser = async (id: string): AsyncResult<User, { type: 'NOT_FOUND' }> =>
+  id === '1' ? ok({ id: '1', name: 'Alice' }) : err({ type: 'NOT_FOUND' });
 
-const getOrders = async (userId: string): AsyncResult<Order[], 'FETCH_ERROR'> =>
+const getOrders = async (userId: string): AsyncResult<Order[], { type: 'FETCH_ERROR' }> =>
   ok([{ id: 1, total: 99.99 }]);
 
 const result = await run({ getUser, getOrders }, async (s) => {
   const user = await s.getUser('1');         // User, not Result<User, ...>
   const orders = await s.getOrders(user.id); // Order[], not Result<Order[], ...>
   return { user, orders };
-});
-// result.error: 'NOT_FOUND' | 'FETCH_ERROR' | UnexpectedError
+}, { workflowName: 'loadUserOrders' });
+// result.error: { type: 'NOT_FOUND' } | { type: 'FETCH_ERROR' } | UnexpectedError
 ```
 
 No manual `if (!result.ok)` checks, and no hand-written error union: TypeScript infers it from the functions you passed. Each call:
@@ -297,7 +297,8 @@ const result = await run(
     const user = await s.getUser(userId);
     const posts = await s.getPosts(user.id);
     return { user, posts };
-  }
+  },
+  { workflowName: 'loadUserPosts' }
 );
 ```
 
@@ -347,7 +348,7 @@ const result = await loadUserData.run(async ({ steps }) => {
   return { user: enriched };
 });
 
-// result: Result<{ user: EnrichedUser }, 'NOT_FOUND' | 'DB_ERROR' | 'FETCH_ERROR' | 'ENRICHMENT_FAILED' | UnexpectedError>
+// result: Result<{ user: EnrichedUser }, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' } | { type: 'FETCH_ERROR' } | { type: 'ENRICHMENT_FAILED' } | UnexpectedError>
 ```
 
 Workflows aren't callable: always go through `.run()`.
@@ -404,12 +405,12 @@ const result = await workflow.run(async ({ steps, step }) => {
 
   // Throwing function: use step.try() with error mapping
   const config = await step.try('parseConfig', () => JSON.parse(user.configJson), {
-    error: 'INVALID_CONFIG',
+    error: { type: 'INVALID_CONFIG' },
   });
 
   return { user, config };
 });
-// result.error: 'NOT_FOUND' | 'DB_ERROR' | 'INVALID_CONFIG' | UnexpectedError
+// result.error: { type: 'NOT_FOUND' } | { type: 'DB_ERROR' } | { type: 'INVALID_CONFIG' } | UnexpectedError
 ```
 
 The difference:
@@ -445,11 +446,11 @@ import { from, fromPromise, tryAsync } from 'awaitly';
 
 // Wrap sync throwing code
 const parsed = from(() => JSON.parse(jsonString));
-// Result<unknown, Error>
+// Result<unknown, unknown>: the raw thrown value
 
 // Wrap async throwing code
 const response = await fromPromise(fetch('/api/data'));
-// Result<Response, Error>
+// Result<Response, unknown>: the raw rejection
 
 // Wrap with custom error mapping
 const data = await tryAsync(
@@ -493,6 +494,8 @@ const domainResult = mapError(dbResult, (dbError) =>
 );
 ```
 
+A third-party provider gets the same treatment, one step earlier: its adapter turns their error codes into yours, so nothing past it branches on a provider's vocabulary. See [Third-Party Responses Are Input Too](../validation#third-party-responses-are-input-too).
+
 ### 3. `allAsync()`: parallel fan-out
 
 Run operations in parallel inside workflows:
@@ -517,7 +520,7 @@ Extract error types for handler signatures:
 ```typescript
 import type { ErrorOf, Errors } from 'awaitly';
 
-type UserError = ErrorOf<typeof getUser>;  // 'NOT_FOUND' | 'DB_ERROR'
+type UserError = ErrorOf<typeof getUser>;  // { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }
 type AllErrors = Errors<[typeof getUser, typeof getPosts]>;
 ```
 
@@ -529,19 +532,19 @@ awaitly also provides `andThen`, `map`, and other utilities, but default to `run
 
 Patterns for defining errors, from simplest to most powerful:
 
-> **Default: TaggedError.** Use it for most production code: you get stack traces, pattern matching, and context. Use string literals for small apps or quick prototypes where you don't need rich error information.
+> **Default: TaggedError.** Use it for most production code: you get stack traces, pattern matching, and context. Use plain `{ type }` objects for small apps or quick prototypes where you don't need rich error information.
 
-### String Literals (Simple)
+### Plain Tagged Objects (Simple)
 
 ```typescript
-type AppError = 'NOT_FOUND' | 'UNAUTHORIZED' | 'DB_ERROR';
+type AppError = { type: 'NOT_FOUND' } | { type: 'UNAUTHORIZED' } | { type: 'DB_ERROR' };
 
-async function getUser(args, deps): Promise<Result<User, 'NOT_FOUND' | 'DB_ERROR'>> {
+async function getUser(args, deps): Promise<Result<User, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }>> {
   // ...
 }
 ```
 
-Readable, and they work well for exhaustive switches.
+Readable, and they work well for exhaustive switches on `error.type`. `err()` needs a `type`, so a bare string like `err('NOT_FOUND')` doesn't compile.
 
 ### Discriminated Unions (Rich)
 
@@ -562,10 +565,10 @@ const Errors = {
   DB_ERROR: 'DB_ERROR',
 } as const;
 
-type AppError = (typeof Errors)[keyof typeof Errors];
+type AppError = { type: (typeof Errors)[keyof typeof Errors] };
 
 // Now you can use Errors.NOT_FOUND at runtime
-return err(Errors.NOT_FOUND);
+return err({ type: Errors.NOT_FOUND });
 ```
 
 ### TaggedError Classes (Recommended)
@@ -583,7 +586,7 @@ class UserNotFound extends TaggedError("UserNotFound")<{
 class InsufficientFunds extends TaggedError("InsufficientFunds", {
   message: (p: { required: number; available: number }) =>
     `Need ${p.required}, have ${p.available}`,
-})<{ required: number; available: number }> {}
+}) {}
 
 class DependencyFailed extends TaggedError("DependencyFailed")<{
   service: string;
@@ -593,7 +596,7 @@ class DependencyFailed extends TaggedError("DependencyFailed")<{
 
 // Create instances with type-safe props
 const error = new UserNotFound({ userId: "123" });
-error._tag;    // "UserNotFound"
+error.type;    // "UserNotFound"
 error.userId;  // "123"
 error.message; // "UserNotFound"
 
@@ -604,14 +607,14 @@ error instanceof Error; // true
 **Why TaggedError over plain objects:**
 
 - **Real stack traces**: Unlike `{ type: 'NOT_FOUND' }`, you get proper debugging
-- **Automatic discrimination**: The `_tag` property enables exhaustive matching
+- **Automatic discrimination**: The `type` property enables exhaustive matching
 - **Custom messages**: Define message templates from props
 - **Error chaining**: Pass `cause` to preserve the original error
 - **instanceof works**: Use familiar error handling patterns
 
 `UserNotFound` above has no message template, so `error.message` is `"UserNotFound"`. That works in a `match` and fails you in a trace: the [tracing wrapper](../opentelemetry) copies `error.message` into `exception.message`, so your backend shows a bare tag with no `userId` in sight. Give each error that can reach a span a message template that names the facts, and put what an operator needs to act on (`why`, `fix`, a docs `link`) on the props.
 
-Keep two constructions out of application code: a hand-written `_tag` on a plain object, and `switch (e._tag)` with a `default` that swallows the rest. The first forges the discriminant the type system relies on. The second is the "Type Wall" below in a different form. Use the constructor and `match`/`matchPartial`, and lint for both if you can.
+Keep two constructions out of application code: a hand-written `_tag` on a plain object, and `switch (e.type)` with a `default` that swallows the rest. The first forges the discriminant the type system relies on. The second is the "Type Wall" below in a different form. Use the constructor and `match`/`matchPartial`, and lint for both if you can.
 
 **Pattern matching** replaces verbose switch statements:
 
@@ -682,9 +685,9 @@ if (!result.ok) {
 When composing functions, error types accumulate automatically:
 
 ```typescript
-// getUser returns Result<User, 'NOT_FOUND' | 'DB_ERROR'>
-// getPosts returns Result<Post[], 'FETCH_ERROR'>
-// enrichUser returns Result<EnrichedUser, 'ENRICHMENT_FAILED'>
+// getUser returns Result<User, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }>
+// getPosts returns Result<Post[], { type: 'FETCH_ERROR' }>
+// enrichUser returns Result<EnrichedUser, { type: 'ENRICHMENT_FAILED' }>
 
 const loadUserData = createWorkflow({ getUser, getPosts, enrichUser });
 
@@ -694,7 +697,7 @@ const result = await loadUserData.run(async ({ steps }) => {
   return await steps.enrichUser(user, posts);
 });
 
-// result: Result<EnrichedUser, 'NOT_FOUND' | 'DB_ERROR' | 'FETCH_ERROR' | 'ENRICHMENT_FAILED' | UnexpectedError>
+// result: Result<EnrichedUser, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' } | { type: 'FETCH_ERROR' } | { type: 'ENRICHMENT_FAILED' } | UnexpectedError>
 ```
 
 TypeScript collects all possible errors in the common case. The compiler helps ensure call sites handle each error type.
@@ -779,7 +782,7 @@ function assertUser(user: User | null): asserts user is User {
   }
 }
 
-async function updateUser(args: { userId: string }, deps: Deps) {
+async function updateUser(args: { userId: string; name: string }, deps: Deps) {
   const user = await deps.db.findUser(args.userId);
 
   // After this line, TypeScript knows user is User (not null)
@@ -878,7 +881,7 @@ app.get('/users/:id', async (req, res) => {
 });
 ```
 
-**For simple string errors**, a lookup table works:
+**For plain `{ type }` errors**, a lookup table works:
 
 ```typescript
 const errorToStatus: Record<string, number> = {
@@ -891,8 +894,8 @@ app.get('/users/:id', async (req, res) => {
   const result = await getUser({ userId: req.params.id }, deps);
 
   if (!result.ok) {
-    const status = errorToStatus[result.error] ?? 500;
-    return res.status(status).json({ error: result.error });
+    const status = errorToStatus[result.error.type] ?? 500;
+    return res.status(status).json({ error: result.error.type });
   }
 
   return res.json(result.value);

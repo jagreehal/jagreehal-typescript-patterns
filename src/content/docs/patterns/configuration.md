@@ -130,7 +130,6 @@ const config = resolve({ /* ... */ });
 
 const deps = {
   db: createDb(config.DATABASE_URL),
-  logger: createLogger({ level: config.LOG_LEVEL }),
 };
 
 const userService = createUserService({ deps });
@@ -194,8 +193,7 @@ The `awsSecrets` resolver loads secrets into the config object in memory. They n
 const config = await resolveAsync({
   resolvers: [
     [awsSecrets({
-      secretId: 'prod/db-creds',
-      refreshInterval: 3600000,  // Refresh every hour
+      secretId: 'prod/db-creds',  // Rotated by Secrets Manager; resolved again on each start
     }), {
       DB_USERNAME: string(),
       DB_PASSWORD: string(),  // Short-lived, auto-rotated
@@ -208,6 +206,29 @@ const config = await resolveAsync({
 
 - `priority: 'last'` (default). Production: cloud secrets override local env
 - `priority: 'first'`. Development: local overrides override cloud (with early termination for performance)
+
+### Secrets as References
+
+A dedicated secrets resolver needs its own block in the schema. A lighter option: keep one schema and let the variable's value be a pointer. In production the deployment sets `JWT_SECRET=aws-sm://course-catalogue-api/jwt-secret` and `DATABASE_URL=aws-sm://course-catalogue-api/database-url`. The environment holds only the reference; the resolver fetches the value from AWS Secrets Manager at startup, into the config object.
+
+```typescript
+import { resolveAsync, type ReferenceHandler } from 'node-env-resolver';
+import { awsSecretHandler } from 'node-env-resolver-aws';
+import { fromObject } from 'node-env-resolver/resolvers';
+
+export type ConfigDeps = { references: Record<string, ReferenceHandler> };
+export const defaultConfigDeps: ConfigDeps = { references: { 'aws-sm': awsSecretHandler } };
+
+export const resolveEnv = (env: Env, schema: Schema, deps = defaultConfigDeps) =>
+  resolveAsync({
+    resolvers: [[fromObject(env), schema]],
+    references: { handlers: deps.references },
+  });
+```
+
+Locally, the same variables hold plain values (or are unset and fall back to dev defaults), so nothing about the app changes between a laptop and production. Only the values do.
+
+The handler is a dependency, so a test passes a fake Secrets Manager, a map from reference to value, and checks that the resolved config holds the secret, never the `aws-sm://` string. A reference that cannot be fetched fails startup like any other bad value. The [worked example](https://github.com/jagreehal/production-api-design-patterns) does this in `packages/core/src/config.ts`.
 
 ---
 
@@ -235,7 +256,7 @@ export async function getConfig(
   ]
 ) {
   return resolveAsync({
-    resolvers: resolvers.map(r => [r, schema]),
+    resolvers: resolvers.map((r): [Resolver, typeof schema] => [r, schema]),
   });
 }
 ```
@@ -303,7 +324,7 @@ Like input validation, configuration validation happens at the boundary:
 const config = resolve({
   DATABASE_URL: postgres(),  // Validates PostgreSQL URL format
   PORT: number({ min: 1, max: 65535 }),  // Validates port range
-  API_KEY: string({ minLength: 32 }),  // Validates minimum length
+  API_KEY: string({ min: 32 }),  // Validates minimum length
 });
 
 // ❌ Bad: Validate in business functions
@@ -332,7 +353,7 @@ const config = await resolveAsync({
       NODE_ENV: ['production'] as const,
     }],
     // Secrets loaded directly into memory, never in process.env
-    [awsSecrets(), {
+    [awsSecrets({ secretId: 'prod/secrets' }), {
       DATABASE_PASSWORD: string(),
       API_KEY: string(),
     }],
@@ -346,9 +367,9 @@ const config = await resolveAsync({
       },
       // Block .env files in production (default behavior)
       allowDotenvInProduction: false,
-      // Prevent secrets from being written to process.env
-      preventProcessEnvWrite: true,
     },
+    // Prevent secrets from being written to process.env (an option, not a policy)
+    preventProcessEnvWrite: true,
   },
 });
 ```
@@ -396,6 +417,43 @@ Tools like **TruffleHog** and **Gitleaks** scan commit history beyond current fi
 
 ---
 
+## One Schema, Every Variable
+
+The schema is the single list of every variable the app reads. Give each one its description, an example value and whether it is a secret, next to its default:
+
+```typescript
+import { secret, number, withMeta } from 'node-env-resolver/validators';
+
+export const schema = {
+  PORT: withMeta(number({ default: 3001, min: 0, max: 65_535 }), {
+    description: '0 picks a free port (the smoke test uses it).',
+  }),
+  // secret(): masked in debug views and checks. A connection string carries its password.
+  DATABASE_URL: withMeta(secret({ optional: true }), {
+    description: 'postgres://user:password@host:5432/db. Required in production.',
+    example: 'postgres://localhost:5432/course_catalogue',
+  }),
+};
+```
+
+Then generate `.env.example` from it instead of writing it by hand:
+
+```json
+"env:example": "ner describe --schema src/env.schema.ts --format dotenv > .env.example"
+```
+
+A hand-written `.env.example` drifts: someone adds a variable to the code and forgets the file. Make CI regenerate it and fail on any difference:
+
+```yaml
+- name: .env.example matches the API's env schema
+  working-directory: apps/api
+  run: pnpm -s env:example && git diff --exit-code .env.example
+```
+
+Now the docs a new developer copies, the validation at startup, and the secrets that get masked all come from one place.
+
+---
+
 ## The Composition Root
 
 Configuration resolution happens in your **Composition Root**, where you wire everything together:
@@ -432,11 +490,10 @@ const config = await resolveAsync({
 // 2. Create infrastructure with validated config
 //    config.DATABASE_URL and config.API_KEY are in memory only
 const db = createDb(config.DATABASE_URL);
-const logger = createLogger({ level: config.NODE_ENV === 'production' ? 'info' : 'debug' });
 
 // 3. Wire services
 //    Secrets passed via dependency injection, never exposed
-const deps = { db, logger, apiKey: config.API_KEY };
+const deps = { db, apiKey: config.API_KEY };
 const userService = createUserService({ deps });
 
 // 4. Start server
@@ -445,6 +502,16 @@ app.listen(config.PORT);
 ```
 
 Configuration is validated once, at startup. Your business functions receive typed, validated values via dependency injection.
+
+One-off jobs read config the same way, through the same resolver, but ask only for what they use. A migration job needs the database, not the token keys:
+
+```typescript
+// migrate.ts: run once per deploy, before the new version starts
+const { DATABASE_URL } = await resolveEnv(process.env, { DATABASE_URL: schema.DATABASE_URL });
+await migrateDatabase(DATABASE_URL ?? DEFAULT_DATABASE_URL);
+```
+
+Because it goes through the same resolver, `DATABASE_URL=aws-sm://...` works in the job too, and the job does not fail for want of a `JWT_SECRET` it never uses.
 
 ---
 
@@ -512,8 +579,11 @@ Run TruffleHog or Gitleaks to catch committed secrets before they reach producti
 | Testability | Resolvers as parameters |
 | Memory isolation | `preventProcessEnvWrite: true` |
 | Source control | `enforceAllowedSources` policy |
-| Ephemeral secrets | `refreshInterval` on cloud resolvers |
+| Ephemeral secrets | Rotation in the secret manager, resolved again at startup |
 | Pre-commit scanning | TruffleHog/Gitleaks in CI |
+| Secrets as references | `aws-sm://` values, resolved at startup |
+| One source | Schema with `withMeta`; `.env.example` generated, checked in CI |
+| One-off jobs | Same resolver, only the variables the job reads |
 
 ---
 

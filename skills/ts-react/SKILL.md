@@ -121,6 +121,6 @@ features/    -- feature modules when code grows (co-located components/hooks/que
 mocks/       -- MSW handlers
 ```
 
-## ESLint Boundary Enforcement
+## Oxlint Boundary Enforcement
 
-Use `no-restricted-imports` to ban `next/navigation`, `next/router`, `next/headers`, `@tanstack/start/**`, `astro/**` from `src/components/`, `src/hooks/`, `src/lib/`, `src/queries/`, `src/providers/`. Only `app/` can import framework APIs.
+Use `no-restricted-imports` in an Oxlint `overrides` entry to ban `next/navigation`, `next/router`, `next/headers`, `@tanstack/start/**`, `astro/**` from `src/components/`, `src/hooks/`, `src/lib/`, `src/queries/`, `src/providers/`. Only `app/` can import framework APIs.

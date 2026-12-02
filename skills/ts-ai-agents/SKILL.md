@@ -67,6 +67,19 @@ Require the agent to run checks before presenting code as complete:
 
 If any check fails, fix before presenting. Never present code with known issues.
 
+### Verified Means Observed
+
+"Done" means the agent observed the outcome a person would see, not that a command exited 0:
+
+- A deploy is verified when the user-visible path worked (a transfer went through, the bot's message appeared with its data) and telemetry from it arrived in the backend.
+- Diagnose from evidence (traces, logs, the actual response body), not from missing logs. "No error in the logs" often means the code path never ran.
+- When new evidence contradicts an earlier claim, say so plainly and correct it before going on.
+- Write the check the agent ran into a script (`pnpm smoke:prod`) so the next run does not depend on memory.
+
+### Lint Before the Agent Stops
+
+A spec asks the agent to lint; a stop hook makes it happen. Claude Code, Codex and Cursor can run a command when the agent ends its turn and hand the output back. Point it at the linter, scoped to files `git status` shows as changed. `pnpm exec auto-anti-slop` writes the hook into `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`, plus a lint section in `AGENTS.md`. The agent gets one retry, so an unsatisfiable rule is logged, not looped on, and a committed baseline means the hook reports only what this turn introduced (see ts-oxlint). Never suppress a rule or add a cast to pass.
+
 ## Spec-Driven Development Phases
 
 | Phase | Human Role | Agent Role |
@@ -86,3 +99,5 @@ Refine by observation: wrong pattern repeated = add explicit example; unnecessar
 4. Build verification into the spec: self-checks before human review.
 5. Context is finite: use the 40/30/20/10 budget, cut what does not serve the task.
 6. Keep the spec current: version control it and review changes to it.
+7. Verified means observed: report a deploy or fix as working only after seeing the user-visible outcome and its telemetry arrive.
+8. Lint before the agent stops: a stop hook lints changed files and hands errors back.

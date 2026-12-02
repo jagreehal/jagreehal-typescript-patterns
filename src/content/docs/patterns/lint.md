@@ -379,24 +379,38 @@ vi.mock('./database');                                         // faking a depen
 
 In each line the type system knew something precise and the code widened it or re-derived it at runtime. The fix is the one this book keeps returning to: keep the precise type from initialisation through use, and parse untrusted input once, at the [boundary](../validation).
 
-[anti-slop](https://github.com/dmmulroy/anti-slop) is an Oxlint ruleset that encodes this. You vendor it rather than depend on it: copy the rules into `tools/oxlint/anti-slop/`, read them, edit them to match your team, and treat an upstream update as a reviewed merge.
+[auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) is an Oxlint preset that encodes this. It bundles Dillon Mulroy's [anti-slop](https://github.com/dmmulroy/anti-slop) rules (credited in its `NOTICE.md`), turns on the type-aware rules, and adds over 300 of Oxlint's correctness rules with style rules left off. One command sets a project up:
+
+```bash
+pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs5
+pnpm exec auto-anti-slop
+pnpm exec oxlint
+```
+
+`tsrs` runs the type-aware rules; it only has beta releases, so pin it. Setup writes `oxlint.config.ts` unless you have one. Extend the preset by spreading it, because a key you set replaces the preset's:
 
 ```ts
 // oxlint.config.ts
+import autoAntiSlop from 'auto-anti-slop';
+import { defineConfig } from 'oxlint';
+
 export default defineConfig({
-  ignorePatterns: ['tools/oxlint/anti-slop/**'],
-  jsPlugins: [{ name: 'anti-slop', specifier: './tools/oxlint/anti-slop/index.ts' }],
-  rules: {
-    'anti-slop/no-unknown-parameters': 'error',
-    'anti-slop/no-unknown-returns': 'error',
-    'anti-slop/no-runtime-typeof': 'error',
-    'anti-slop/no-known-value-widening': 'error',
-    'anti-slop/no-chained-type-assertions': 'error',
-    'anti-slop/require-safety-comment-for-type-assertion': 'error',
-    'anti-slop/no-module-mocking': 'error',
-  },
+  ...autoAntiSlop,
+  ignorePatterns: [...autoAntiSlop.ignorePatterns, '**/dist'],
+  jsPlugins: [...(autoAntiSlop.jsPlugins ?? []), 'eslint-plugin-awaitly'],
+  rules: { ...autoAntiSlop.rules, 'awaitly/workflow-unnamed-trace': 'error' },
+  overrides: [
+    ...autoAntiSlop.overrides,
+    // Your layer rules from above go here.
+  ],
 });
 ```
+
+That config is from the [worked example](https://github.com/jagreehal/production-api-design-patterns/blob/main/oxlint.config.ts) this book's API chapters point to.
+
+**Existing code gets a baseline, not a backlog.** On a project that already has code, setup records every current finding in `oxlint-suppressions.json`. From then on new findings fail, in CI and in the editor, and recorded ones don't. Fixing a recorded finding also fails until you run `oxlint --prune-suppressions`, so the baseline can only shrink. Commit the file, and pay it down one rule at a time.
+
+**The agent gets the errors before it stops.** Setup also adds a hook to Claude Code, Codex and Cursor. When the agent ends a turn, the hook lints the files `git status` shows as changed and hands any errors back, and the agent fixes them before you see the code. See [AI Coding Agents](../ai-agents#lint-before-the-agent-stops).
 
 The rules that map onto this book:
 
@@ -409,7 +423,7 @@ The rules that map onto this book:
 | `no-module-mocking` | `vi.mock`, `jest.mock` and friends | [Testing](../testing) |
 | `no-array-filter-map`, `no-reduce-accumulator-copy` | double passes and quadratic reducers | [Performance](../performance) |
 
-Copy two habits from it even if you never install it. The authors write each diagnostic as an instruction an agent can act on ("Parse input at its I/O boundary, then branch on the domain value"), which turns a red squiggle into a self-correcting loop. And the install skill tells the agent not to suppress a rule or add a cast to make lint pass. A rule the agent can `oxlint-disable` its way past enforces nothing.
+Two habits make these rules work with agents. Each diagnostic is written as an instruction an agent can act on ("Parse input at its I/O boundary, then branch on the domain value"), which turns a red squiggle into a self-correcting loop. And the `AGENTS.md` section setup writes tells the agent to fix the code, not disable the rule, and never to run `oxlint --suppress-all` to hide new findings. A rule the agent can `oxlint-disable` its way past enforces nothing.
 
 ---
 
@@ -419,7 +433,8 @@ Copy two habits from it even if you never install it. The authors write each dia
 2. **Enforce function signatures.** Own a `prefer-object-params` rule; it is twenty-five lines and it allows `fn(args, deps)`.
 3. **Enforce framework boundaries.** `no-server-imports` for server files, `import/no-nodejs-modules` for client files.
 4. **Fail the build on violations.** Rules should be `'error'`, not `'warn'`.
-5. **Lint for discarded evidence.** Ban `unknown` past the boundary and unexplained casts. Vendor the rules so you own them.
+5. **Lint for discarded evidence.** Ban `unknown` past the boundary and unexplained casts. Start from a preset and extend it by spreading.
+6. **Baseline existing code.** Record today's findings so only new ones fail, and let the baseline only shrink.
 
 TypeScript enforces types and Oxlint enforces patterns. Together they catch violations before code ships.
 

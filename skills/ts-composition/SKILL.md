@@ -66,11 +66,13 @@ function withRetry(channel: SendChannel, attempts = 3): SendChannel {
   };
 }
 
-function withLogging(logger: Logger, name: string) {
+// logger is a module singleton (pino), imported, never passed in (see ts-functions)
+function withLogging(name: string) {
   return (channel: SendChannel): SendChannel => async (args) => {
-    logger.info(`[${name}] Sending ${args.notification.id}`);
-    try { await channel(args); logger.info(`[${name}] Sent ${args.notification.id}`); }
-    catch (e) { logger.error(`[${name}] Failed ${args.notification.id}`, e); throw e; }
+    const fields = { channel: name, notificationId: args.notification.id };
+    logger.info(fields, 'Sending notification');
+    try { await channel(args); logger.info(fields, 'Sent notification'); }
+    catch (e) { logger.error({ ...fields, err: e }, 'Notification failed'); throw e; }
   };
 }
 ```
@@ -79,9 +81,9 @@ Compose wrappers per channel:
 
 ```typescript
 const channels: SendChannel[] = [
-  withLogging(logger, 'email')(withRetry(sendEmail, 3)),
+  withLogging('email')(withRetry(sendEmail, 3)),
   withRetry(sendSms, 2),
-  withLogging(logger, 'audit')(sendAudit),
+  withLogging('audit')(sendAudit),
 ];
 ```
 
@@ -91,7 +93,7 @@ Wire everything in `main.ts`. Service factories receive deps; business logic nev
 
 ```typescript
 const notificationService = createNotificationService({
-  emailClient, smsClient, auditDb, logger,
+  emailClient, smsClient, auditDb,
 });
 // notificationService.notify({ notification }) fans out to all channels
 ```

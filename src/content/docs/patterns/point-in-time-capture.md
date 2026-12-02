@@ -93,7 +93,7 @@ type TransferRecord = {
   status: 'pending' | 'completed' | 'failed';
 
   // What was asked for. Money is decimal strings, never `number` -
-  // 100 * 1.17 is 117.00000000000001 in a float. See Validation for the arithmetic.
+  // 100 * 1.1 is 110.00000000000001 in a float. See Validation for the arithmetic.
   requestedAmount: string;
   fromCurrency: string;
   toCurrency: string;

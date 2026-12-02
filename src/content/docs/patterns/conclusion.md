@@ -46,10 +46,11 @@ Code that follows these patterns is:
 ```typescript
 // The complete pattern in one function
 
-import type { Database, Logger } from '../infra/types';
+import type { Database } from '../infra/types';
+import { logger } from '../infra/logger';
 import { z } from 'zod';
 import { ok, err, type Result } from '../lib/result';
-import { trace, type TraceContext } from 'autotel';
+import { trace, ctx } from 'autotel';
 import { createWorkflow } from 'awaitly';
 
 // 1. Validation schema at the boundary
@@ -68,7 +69,6 @@ type CreateUserError =
 // 3. Dependencies injected, not imported
 type CreateUserDeps = {
   db: Database;
-  logger: Logger;
   config: {
     apiKey: string;  // Loaded from secret manager, in memory only
   };
@@ -79,23 +79,30 @@ async function createUserCore(
   args: CreateUserArgs,
   deps: CreateUserDeps
 ): Promise<Result<User, CreateUserError>> {
-  const { db, logger } = deps;
+  const { db } = deps;
 
-  // Business logic trusts validated input
-  const existing = await db.findUserByEmail(args.email);
-  if (existing) {
-    return err({ type: 'EMAIL_EXISTS', email: args.email });
+  try {
+    // Business logic trusts validated input
+    const existing = await db.findUserByEmail(args.email);
+    if (existing) {
+      return err({ type: 'EMAIL_EXISTS', email: args.email });
+    }
+
+    const user = await db.createUser(args);
+    logger.info({ userId: user.id }, 'User created');
+
+    return ok(user);
+  } catch (cause) {
+    // A thrown DB failure becomes a typed error, so step.retry() can see it
+    return err({ type: 'DB_ERROR', cause });
   }
-
-  const user = await db.createUser(args);
-  logger.info('User created', { userId: user.id });
-
-  return ok(user);
 }
 
 // 5. Tracing is orthogonal (wraps the function)
+// ctx is autotel's ambient span context; trace() no longer passes one in
 export const createUser = trace(
-  (ctx: TraceContext) => async (
+  'createUser',
+  async (
     args: CreateUserArgs,
     deps: CreateUserDeps
   ): Promise<Result<User, CreateUserError>> => {
@@ -181,7 +188,7 @@ src/
 1. **Functions take `(args, deps)`.** Args are validated input. Deps are injected infrastructure. Use factories at the boundary to wire dependencies.
 2. **Validate at the boundary.** Zod at HTTP/message handlers. Functions trust their input. Use branded types for stronger guarantees.
 3. **Return `Result`, never throw.** Errors are values. Handle them explicitly. Use `createWorkflow` and `step()` for composition.
-4. **Inject dependencies.** No `import { db }` in business logic. Use `import type` for interfaces. Pass infrastructure through `deps`.
+4. **Inject dependencies.** No `import { db }` in business logic. Use `import type` for interfaces. Pass infrastructure through `deps`. The logger and tracer are the exception: import them.
 5. **Trace orthogonally.** Wrap functions with `trace()` from autotel. Don't litter business logic with logging. Use semantic conventions.
 6. **Resilience in workflows.** Use `step.retry()` and `step.withTimeout()` at the workflow level, not in business functions. Never retry non-idempotent operations.
 7. **Configure at startup.** Validate config at the boundary with `node-env-resolver`. Secrets in memory only, never in `process.env`. Use secret managers in production.
@@ -225,10 +232,17 @@ This architecture uses these tools:
 | `@total-typescript/ts-reset` | Fixes standard library `any` leaks |
 | `k6` | Load testing and performance validation |
 | `oxlint` | Fast linter with the ESLint, typescript-eslint, import, unicorn and react rule sets built in |
+| `auto-anti-slop` | Oxlint preset: type-aware and anti-slop rules, a baseline for existing code, and a lint hook for coding agents |
+| `awaitly-analyze` | Reads a workflow's source and writes it as an XState machine |
+| `autovisualizer` | Draws XState machines in docs and in pull request reviews, with walkthroughs readers can step through |
 | `prefer-object-params` (local Oxlint rule) | Enforces object parameters |
 | `eslint-plugin-no-server-imports` | Enforces server/client separation (loaded through Oxlint `jsPlugins`) |
 
 ---
+
+## See It in One Codebase
+
+[production-api-design-patterns](https://github.com/jagreehal/production-api-design-patterns) applies these patterns to one production API: a shared core, thin HTTP, CLI and web callers, typed errors mapped to Problem Details, workflows generated into diagrams, traces, config from secret references, a container image, and CI that tests what ships. [Its book](https://jagreehal.github.io/production-api-design-patterns/) explains each decision as the version you might write first, the version kept, and why.
 
 ## Where to Go Next
 

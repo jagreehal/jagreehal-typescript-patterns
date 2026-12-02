@@ -79,11 +79,11 @@ Pass W3C Trace Context from k6 to correlate load test requests with backend trac
 
 ```javascript
 import http from 'k6/http';
-import { randomUUID } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
+import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 export default function () {
-  const traceId = randomUUID().replace(/-/g, '');
-  const spanId = randomUUID().replace(/-/g, '').slice(0, 16);
+  const traceId = uuidv4().replace(/-/g, '');
+  const spanId = uuidv4().replace(/-/g, '').slice(0, 16);
   http.post(`${BASE_URL}/api/orders`, payload, {
     headers: {
       'traceparent': `00-${traceId}-${spanId}-01`,
@@ -108,10 +108,11 @@ services:
 ```
 
 ```typescript
-import Toxiproxy from 'toxiproxy-node-client';
+import { Toxiproxy } from 'toxiproxy-node-client';
 const toxiproxy = new Toxiproxy('http://localhost:8474');
-await toxiproxy.createToxic('postgres', {
-  name: 'latency', type: 'latency',
+const proxy = await toxiproxy.get('postgres');
+await proxy.addToxic({
+  name: 'latency', type: 'latency', stream: 'downstream', toxicity: 1,
   attributes: { latency: 500, jitter: 100 },
 });
 ```

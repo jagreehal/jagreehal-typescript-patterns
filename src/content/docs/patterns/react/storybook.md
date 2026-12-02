@@ -45,6 +45,7 @@ const meta: Meta<typeof CheckoutFlow> = {
 };
 
 export default meta;
+type Story = StoryObj<typeof CheckoutFlow>;
 
 // Individual step stories for isolated testing
 export const Step1_Cart: Story = {};
@@ -80,8 +81,9 @@ export const PaymentDeclined: Story = {
   parameters: {
     msw: {
       handlers: [
-        ...checkoutHandlers,
+        // First match wins, so the override goes before the defaults
         http.post('/api/orders', () => HttpResponse.json({ error: 'Card declined' }, { status: 402 })),
+        ...checkoutHandlers,
       ],
     },
   },
@@ -129,13 +131,17 @@ const meta: Meta<typeof UserCard> = {
   title: 'Components/UserCard',
   component: UserCard,
   args: {
+    deps: {
+      nav: { push: fn() },
+      toast: { success: fn(), error: fn() },
+      track: fn(),
+    },
     handlers: {
-      onEdit: fn(),
       onDelete: fn(),
-      onView: fn(),
     },
   },
   argTypes: {
+    deps: { table: { disable: true } },
     handlers: { table: { disable: true } },
   },
 };
