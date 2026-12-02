@@ -54,8 +54,8 @@ export function ContactForm({ onSubmit, defaultValues }: ContactFormProps) {
     handleSubmit,
     formState: { errors, isSubmitting },
     reset,
-  } = useForm<ContactFormData>({
-    resolver: zodResolver(contactFormSchema),
+  } = useForm({
+    resolver: zodResolver(contactFormSchema), // infers input and output types; priority has a default
     defaultValues: {
       priority: 'medium',
       ...defaultValues,
@@ -159,7 +159,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { DatePicker } from '@/components/DatePicker';
 
 function EventForm() {
-  const { control, handleSubmit } = useForm<EventFormData>();
+  const { register, control, handleSubmit } = useForm<EventFormData>();
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
@@ -237,7 +237,11 @@ function CreateUserContainer() {
   const createUserMutation = useCreateUserMutation();
 
   const handleSubmit = async (data: CreateUserData) => {
-    await createUserMutation.mutateAsync(data);
+    try {
+      await createUserMutation.mutateAsync(data);
+    } catch {
+      return; // serverError renders it; rethrowing escapes handleSubmit as an unhandled rejection
+    }
     toast.success('User created!');
     router.push('/users');
   };

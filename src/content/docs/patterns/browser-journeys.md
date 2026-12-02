@@ -36,7 +36,7 @@ A React error boundary, an unhandled rejection, or a 500 on your own API can all
 
 ## Parallel-Safe by Construction
 
-If a test fails when it runs beside other tests, treat it as a bug and don't file it as a flake. Namespace test data by `parallelIndex` (it survives a worker restart; `workerIndex` does not), create entities per test and delete them in the fixture's teardown rather than `afterAll`, which is skipped when the test crashes. For the database, prefer a transaction you roll back, then a schema per worker, then per-test entities with cleanup. Log the seed or the ids you generated so a failure reproduces. Once the suite is isolated, drop `workers: 1` on CI.
+If a test fails when it runs beside other tests, treat it as a bug and don't file it as a flake. Namespace test data by `parallelIndex` (it survives a worker restart; `workerIndex` does not), create entities per test and delete them in the fixture's teardown, which runs when that test ends, pass or fail, rather than in an `afterAll` that waits for the whole group. For the database, prefer a transaction you roll back, then a schema per worker, then per-test entities with cleanup. Log the seed or the ids you generated so a failure reproduces. Once the suite is isolated, drop `workers: 1` on CI.
 
 ## Agents Verify Goals; CI Needs Journeys
 

@@ -12,7 +12,7 @@ fn(args, deps)
 ```
 
 - **args**: per-call data (userId, input payload). Object type defined explicitly.
-- **deps**: injected collaborators (db, logger, mailer). Object type defined explicitly.
+- **deps**: injected collaborators (db, provider clients, mailer, clock). Object type defined explicitly.
 
 Two parameters, not one merged object. They have different lifetimes: args vary per call, deps are long-lived. Don't add a third `opts` parameter; options belong in either args (per-call) or deps (per-app).
 
@@ -21,14 +21,26 @@ Two parameters, not one merged object. They have different lifetimes: args vary 
 Each function declares only the dependencies it uses. No god objects.
 
 ```typescript
+import { logger } from '../logger'; // module singleton, not a dep (see below)
+
 type GetUserArgs = { userId: string };
-type GetUserDeps = { db: Database; logger: Logger };
+type GetUserDeps = { db: Database };
 
 async function getUser(args: GetUserArgs, deps: GetUserDeps): Promise<User | null> {
-  deps.logger.info(`Getting user ${args.userId}`);
+  logger.debug({ userId: args.userId }, 'Getting user');
   return deps.db.findUser(args.userId);
 }
 ```
+
+## What Is Not a Dep: Logger and Tracer
+
+The logger and the tracer are ambient infrastructure. Import them; don't inject them.
+
+- **Nothing asserts on them.** A test that checks a log call pins wording, not behaviour (see ts-testing). Since you never mock the logger, rule 3 below doesn't apply to it.
+- **Context is already ambient.** With autotel's pino instrumentation, every line carries `trace_id`/`span_id` from the active span. Passing a logger, or a trace id, through `deps` adds nothing (see ts-opentelemetry).
+- **Keep the logger's dependents out of deps types.** No `Deps = { logger: Logger }`, no `createChildLogger(context)` helpers threaded through calls.
+
+Don't confuse the diagnostic logger with things that sound like it but are business behaviour: an audit-log writer, an event log, an outbox. Those persist records that other code or people read, and they *are* deps.
 
 ## Contract-First Types
 
@@ -83,8 +95,8 @@ The **Composition Root** (main.ts / server.ts) is the only place that knows all 
 
 ```typescript
 const db = createDb(process.env.DATABASE_URL);
-const logger = createLogger({ level: 'info' });
-const userService = createUserService({ deps: { db, logger } });
+const mailer = createMailer(process.env.SMTP_URL);
+const userService = createUserService({ deps: { db, mailer } });
 ```
 
 ## Partial Application
@@ -102,7 +114,7 @@ Tests hit the core function directly; app code uses the wired version.
 
 1. **Per-function deps.** Each function declares exactly what it needs.
 2. **Contract-first inputs.** Define Args and Deps types explicitly before the function. Never use `Parameters<typeof fn>`.
-3. **Inject what you'd mock.** Inject infra (db, logger, mailer). Import pure utilities directly (lodash, slugify, crypto).
+3. **Inject what you'd mock.** Inject infra whose behaviour a test controls or checks: db, provider clients, mailer, clock. Import pure utilities directly (lodash, slugify, crypto), and import the logger and tracer: observability is ambient (see ts-opentelemetry).
 4. **Trust validated input.** Core functions don't re-validate. Validation belongs at the boundary.
 5. **Factory at the boundary.** Wire deps once, expose a clean API.
 6. **No classes for business logic.** Classes are fine for thin infra wrappers or framework requirements only.
@@ -113,4 +125,4 @@ Tests hit the core function directly; app code uses the wired version.
 2. **Phase 2**: Remove defaults. All deps injected explicitly. Use `import type` for infra.
 3. **Phase 3**: Convert positional args to an `Args` object. Full `fn(args, deps)` shape.
 
-Enforce with `verbatimModuleSyntax` in tsconfig and `no-restricted-imports` ESLint rule blocking `**/infra/**` in domain code.
+Enforce with `verbatimModuleSyntax` in tsconfig and `no-restricted-imports` Oxlint rule blocking `**/infra/**` in domain code.

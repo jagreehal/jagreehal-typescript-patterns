@@ -69,7 +69,7 @@ brew install k6
 // load-tests/orders-api.js
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { randomUUID } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
+import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 // Test configuration
 export const options = {
@@ -98,7 +98,7 @@ export default function () {
     headers: {
       'Content-Type': 'application/json',
       'x-api-key': API_KEY,
-      'x-request-id': randomUUID(),  // For trace correlation
+      'x-request-id': uuidv4(),  // For trace correlation
     },
   });
 
@@ -280,11 +280,11 @@ Spike tests reveal:
 ```javascript
 // load-tests/orders-with-tracing.js
 import http from 'k6/http';
-import { randomUUID } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
+import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 export default function () {
-  const traceId = randomUUID().replace(/-/g, '');
-  const spanId = randomUUID().replace(/-/g, '').slice(0, 16);
+  const traceId = uuidv4().replace(/-/g, '');
+  const spanId = uuidv4().replace(/-/g, '').slice(0, 16);
 
   const response = http.post(`${BASE_URL}/api/orders`, payload, {
     headers: {
@@ -292,7 +292,8 @@ export default function () {
       'x-api-key': API_KEY,
       // W3C Trace Context header
       'traceparent': `00-${traceId}-${spanId}-01`,
-      // Custom header for correlation
+      // Custom header for correlation; it becomes a span attribute only if the
+      // server's HTTP instrumentation lists it in headersToSpanAttributes
       'x-load-test-id': __ENV.TEST_RUN_ID || 'local',
     },
   });
@@ -308,7 +309,7 @@ Run your load test, then query your tracing backend for slow requests:
 ```text
 service.name = "orders-api"
 duration > 1s
-attributes.x-load-test-id = "stress-test-2024-01-15"
+attributes.http.request.header.x-load-test-id = "stress-test-2024-01-15"
 ```
 
 You'll see traces like:
@@ -395,7 +396,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Start services
-        run: docker-compose up -d
+        run: docker compose up -d
 
       - name: Run load tests
         uses: grafana/k6-action@v0.3.1
@@ -458,10 +459,11 @@ export function withLatency<T>(
 export function withFailureRate<T>(
   fn: () => Promise<T>,
   failureRate: number,  // 0.0 to 1.0
-  error: Error = new Error('Injected failure')
+  error: Error = new Error('Injected failure'),
+  random: () => number = Math.random  // pass a fixed sequence to make a test deterministic
 ): () => Promise<T> {
   return async () => {
-    if (Math.random() < failureRate) {
+    if (random() < failureRate) {
       throw error;
     }
     return fn();
@@ -498,14 +500,17 @@ describe('createOrder under chaos', () => {
   });
 
   it('handles payment provider failures gracefully', async () => {
+    const rolls = [0.1, 0.9]; // first charge fails, the retry succeeds
     const flakyPaymentProvider = {
       charge: withFailureRate(
         () => Promise.resolve({ transactionId: 'tx-123' }),
-        0.5  // 50% failure rate
+        0.5,  // 50% failure rate
+        undefined,
+        () => rolls.shift() ?? 0.9
       ),
     };
 
-    // With retry logic, this should eventually succeed
+    // With retry logic, this succeeds on the second attempt
     const result = await createOrder(
       { customerId: 'cust-1', items: [{ productId: 'p1', quantity: 1, unitPrice: 1000 }] },
       { db: mockDb, paymentProvider: flakyPaymentProvider }
@@ -537,14 +542,17 @@ services:
 
 ```typescript
 // Configure toxic before load test
-import Toxiproxy from 'toxiproxy-node-client';
+import { Toxiproxy } from 'toxiproxy-node-client';
 
 const toxiproxy = new Toxiproxy('http://localhost:8474');
 
 // Add 500ms latency to database
-await toxiproxy.createToxic('postgres', {
+const postgres = await toxiproxy.get('postgres');
+await postgres.addToxic({
   name: 'latency',
   type: 'latency',
+  stream: 'downstream',
+  toxicity: 1,
   attributes: { latency: 500, jitter: 100 },
 });
 

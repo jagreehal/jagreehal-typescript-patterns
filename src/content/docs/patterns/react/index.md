@@ -77,7 +77,7 @@ import DOMPurify from 'dompurify';
 
 function MarkdownContent({ markdown }: { markdown: string }) {
   // Parse markdown, then sanitize the output
-  const rawHtml = marked.parse(markdown);
+  const rawHtml = marked.parse(markdown, { async: false }); // sync overload returns string, not string | Promise
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
     ALLOWED_TAGS: ['p', 'strong', 'em', 'a', 'ul', 'ol', 'li', 'code', 'pre'],
     ALLOWED_ATTR: ['href'],

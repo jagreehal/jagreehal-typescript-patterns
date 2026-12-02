@@ -25,7 +25,7 @@ Design the accessible surface before the JSX, and let the tests use it: `getByRo
 
 ```tsx
 // components/Dialog.tsx
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 type DialogProps = {
   isOpen: boolean;
@@ -110,7 +110,7 @@ function Popover({ trigger, children }: PopoverProps) {
 
 Body text needs 4.5:1 against its background. Large text (24px or more, or 19px bold) and UI boundaries need 3:1.
 
-- `text-gray-400` on white is about 2.8:1. Use it only for large or decorative text, never for meaningful body copy. Drop muted body text to `text-gray-600` or `text-gray-700`.
+- `text-gray-400` on white is about 2.5:1. Use it only for large or decorative text, never for meaningful body copy. Drop muted body text to `text-gray-600` or `text-gray-700`.
 - Placeholder text is not a label. It fails contrast and disappears on input. Keep a real `<label>`.
 - Hover, active, and focus states must be more prominent than the rest state.
 

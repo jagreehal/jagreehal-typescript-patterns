@@ -29,11 +29,11 @@ async function getUser(args: { userId: string }, deps: GetUserDeps) {
   while (attempts < maxAttempts) {
     try {
       const user = await deps.db.findUser(args.userId);
-      return user ? ok(user) : err('NOT_FOUND');
+      return user ? ok(user) : err({ type: 'NOT_FOUND' });
     } catch (error) {
       attempts++;
       if (attempts >= maxAttempts) {
-        return err('DB_ERROR');
+        return err({ type: 'DB_ERROR' });
       }
       await sleep(100 * Math.pow(2, attempts)); // Exponential backoff
     }
@@ -111,7 +111,7 @@ Now your business functions stay clean:
 ```typescript
 async function getUser(args: { userId: string }, deps: { db: Database }) {
   const user = await deps.db.findUser(args.userId);
-  return user ? ok(user) : err('NOT_FOUND');
+  return user ? ok(user) : err({ type: 'NOT_FOUND' });
 }
 ```
 
@@ -276,14 +276,14 @@ const result = await workflow.run(async ({ step }) => {
 });
 ```
 
-If the call takes longer than 2 seconds, the workflow aborts it.
+If the call takes longer than 2 seconds, the step fails with a `StepTimeoutError`. The operation itself keeps running unless it takes the signal below.
 
 With AbortSignal for cancellable operations:
 
 ```typescript
 const data = await step.withTimeout(
   'fetchData',
-  (signal) => fetch('/api/data', { signal }),
+  (signal) => fetch('/api/data', { signal }).then((res) => ok(res)),
   { ms: 5000, signal: true }  // pass signal to operation
 );
 ```
@@ -314,7 +314,7 @@ With this setup:
 
 - Each retry attempt has a 2-second deadline
 - If all 3 attempts timeout, the workflow fails
-- The total time is bounded (3 attempts × 2s = 6s max)
+- The total time is bounded (3 attempts × 2s = 6s, plus the backoff delays between attempts)
 
 The timeout applies per attempt, not to the entire retry block. If you need a global timeout for the whole operation, wrap everything in `step.withTimeout()`:
 
@@ -408,11 +408,12 @@ const apiBreaker = createCircuitBreaker('external-api', {
 
 const result = await workflow.run(async ({ step }) => {
   // Wrap the step call with the circuit breaker
-  // If circuit is open, execute() throws CircuitOpenError which step.try() catches
+  // If circuit is open, execute() throws CircuitOpenError which step.try() catches.
+  // The workflow declares this error with createWorkflow(..., { errors: ['SERVICE_UNAVAILABLE'] })
   const data = await step.try(
     'fetchFromExternalApi',
     () => apiBreaker.execute(() => fetchFromExternalApi()),
-    { error: 'SERVICE_UNAVAILABLE' as const }
+    { error: { type: 'SERVICE_UNAVAILABLE' } }
   );
 
   return data;
@@ -445,11 +446,15 @@ const result = await syncUserToProvider.run(async ({ step }) => {
   // Retry the whole operation
   const user = await step.retry(
     'syncUserToProvider',
+    // Call the functions directly: a failed inner step() exits the workflow, so it would never be retried
     async () => {
-      const user = await step('findUser', () => findUser({ userId }, deps));
-      await step('syncUser', () => syncUser({ user }, deps));  // Must be idempotent!
-      await step('markSynced', () => markSynced({ userId }, deps));
-      return ok(user);
+      const user = await findUser({ userId }, deps);
+      if (!user.ok) return user;
+      const synced = await syncUser({ user: user.value }, deps);  // Must be idempotent!
+      if (!synced.ok) return synced;
+      const marked = await markSynced({ userId }, deps);
+      if (!marked.ok) return marked;
+      return ok(user.value);
     },
     {
       attempts: 2,
@@ -494,12 +499,12 @@ import { createWorkflow, ok, err, type AsyncResult } from 'awaitly';
 async function getUser(
   args: { userId: string },
   deps: { db: Database }
-): AsyncResult<User, 'NOT_FOUND' | 'DB_ERROR'> {
+): AsyncResult<User, { type: 'NOT_FOUND' } | { type: 'DB_ERROR' }> {
   try {
     const user = await deps.db.findUser(args.userId);
-    return user ? ok(user) : err('NOT_FOUND');
+    return user ? ok(user) : err({ type: 'NOT_FOUND' });
   } catch {
-    return err('DB_ERROR');
+    return err({ type: 'DB_ERROR' });
   }
 }
 

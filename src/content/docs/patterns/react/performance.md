@@ -201,8 +201,9 @@ Extract expensive work into a `memo`'d component so early returns skip it. Don't
 const avatar = useMemo(() => <Avatar id={computeId(user)} />, [user]);
 if (loading) return <Skeleton />;
 
-// ✅ GOOD: extract, return early, compute only when rendered
+// ✅ GOOD: extract (at module scope, not inside the component), return early, compute only when rendered
 const UserAvatar = memo(({ user }: { user: User }) => <Avatar id={computeId(user)} />);
+// ...inside the component:
 if (loading) return <Skeleton />;
 return <UserAvatar user={user} />;
 
@@ -260,5 +261,5 @@ Keep the computation in `useMemo` keyed on the deferred value, or it re-runs eve
 
 ## Related Pages
 
-- [Monorepo Patterns](../../monorepos#granular-exports-no-barrel-file-hell) for the barrel-file problem at package level.
+- [Monorepo Patterns](../../monorepos#granular-exports-avoid-barrel-files) for the barrel-file problem at package level.
 - [Performance Testing](../../performance) for measuring under load.

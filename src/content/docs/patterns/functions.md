@@ -28,7 +28,8 @@ class UserService {
   ) {}
 
   async getUser(userId: string): Promise<User | null> {
-    this.logger.info(`Getting user ${userId}`);
+    const cached = await this.cache.get(userId);
+    if (cached) return cached;
     return this.db.findUser(userId);
   }
 
@@ -41,7 +42,7 @@ class UserService {
 }
 ```
 
-This looks fine at first. Look at `getUser`. It only needs `db` and `logger`. But to test it, you have to satisfy the _entire_ constructor, including `cache`, `mailer`, and `metrics` that it doesn't use.
+This looks fine at first. Look at `getUser`. It only needs `db` and `cache`. But to test it, you have to satisfy the _entire_ constructor, including `logger`, `mailer`, and `metrics` that it doesn't use.
 
 A new developer joins. They ask: "What does `getUser` need?" You point to the constructor: five dependencies. They mock all five. The test passes. Two months later, someone adds `this.metrics.increment('user_fetched')` inside `getUser`. The test still passes, but now it's lying. It doesn't verify that metric increment ever happened, because someone set up the mock blindly.
 
@@ -74,13 +75,14 @@ Try functions instead:
 ```typescript
 // Define Args and Deps explicitly (contract-first)
 type GetUserArgs = { userId: string };
-type GetUserDeps = { db: Database; logger: Logger };
+type GetUserDeps = { db: Database; cache: Cache };
 
 async function getUser(
   args: GetUserArgs,
   deps: GetUserDeps,
 ): Promise<User | null> {
-  deps.logger.info(`Getting user ${args.userId}`);
+  const cached = await deps.cache.get(args.userId);
+  if (cached) return cached;
   return deps.db.findUser(args.userId);
 }
 ```
@@ -103,12 +105,14 @@ fn(args, deps);
 ```
 
 - **args**: what varies per call (userId, input data)
-- **deps**: injected collaborators (database, logger, other functions)
+- **deps**: injected collaborators (database, cache, mailer, other functions)
+
+The logger and tracer aren't deps: they're module imports, used where needed. Nothing asserts on them, so there's nothing to inject.
 
 ```mermaid
 graph LR
-    A[getUser args, deps<br/>deps: db, logger]
-    B[createUser args, deps<br/>deps: db, logger, mailer]
+    A[getUser args, deps<br/>deps: db, cache]
+    B[createUser args, deps<br/>deps: db, mailer]
 
     style A fill:#475569,stroke:#0f172a,stroke-width:2px,color:#fff
     style B fill:#64748b,stroke:#0f172a,stroke-width:2px,color:#fff
@@ -128,7 +132,7 @@ class UserService {
     private db: Database,
     private logger: Logger,
     private mailer: Mailer, // only createUser needs this
-    private cache: Cache, // only someOtherMethod needs this
+    private cache: Cache, // only getUser needs this
   ) {}
 }
 ```
@@ -136,8 +140,8 @@ class UserService {
 With functions, each one declares its own deps:
 
 ```typescript
-type GetUserDeps = { db: Database; logger: Logger };
-type CreateUserDeps = { db: Database; logger: Logger; mailer: Mailer };
+type GetUserDeps = { db: Database; cache: Cache };
+type CreateUserDeps = { db: Database; mailer: Mailer };
 ```
 
 `getUser` doesn't pretend to need `mailer`. The type documents what it uses.
@@ -146,14 +150,14 @@ type CreateUserDeps = { db: Database; logger: Logger; mailer: Mailer };
 
 ```typescript
 import { describe, it, expect } from 'vitest';
-import { mock } from 'vitest-mock-extended';
+import { mockDeep } from 'vitest-mock-extended';
 import { getUser, type GetUserDeps } from './get-user';
 
 // Function: pass only what the function needs
 it('returns user when found', async () => {
   const mockUser = { id: '123', name: 'Alice', email: 'alice@test.com' };
 
-  const deps = mock<GetUserDeps>();
+  const deps = mockDeep<GetUserDeps>(); // deep: findUser sits under deps.db
   deps.db.findUser.mockResolvedValue(mockUser);
 
   const result = await getUser({ userId: '123' }, deps);
@@ -161,7 +165,7 @@ it('returns user when found', async () => {
 });
 ```
 
-Compare to the class version where you'd have to mock `mailer`, `cache`, and everything else the constructor demands, even though `getUser` doesn't touch them.
+Compare to the class version where you'd have to mock `mailer`, `metrics`, and everything else the constructor demands, even though `getUser` doesn't touch them.
 
 ### 3. Test Files Stay Focused
 
@@ -279,7 +283,7 @@ export type CreateOrderArgs = {
 export type CreateOrderDeps = {
   db: Database;
   paymentGateway: PaymentGateway;
-  logger: Logger;
+  mailer: Mailer;
 };
 
 export type CreateOrderResult = {
@@ -306,7 +310,7 @@ Provide example data, schemas, and return shapes, and the agent has everything i
 
 ```typescript
 it('creates an order and charges payment', async () => {
-  const deps = mock<CreateOrderDeps>();
+  const deps = mockDeep<CreateOrderDeps>();
   deps.db.orders.insert.mockResolvedValue({ orderId: 'ord_123' });
   deps.paymentGateway.charge.mockResolvedValue({ status: 'success' });
 
@@ -498,14 +502,16 @@ The factory gets called in your **Composition Root**, the entry point where you 
 // main.ts (Composition Root)
 import { createUserService } from './services/user';
 import { createDb } from './infra/db';
-import { createLogger } from './infra/logger';
+import { createCache } from './infra/cache';
+import { createMailer } from './infra/mailer';
 
 // Create infrastructure once
 const db = createDb(process.env.DATABASE_URL);
-const logger = createLogger({ level: 'info' });
+const cache = createCache(process.env.REDIS_URL);
+const mailer = createMailer(process.env.MAILER_API_KEY);
 
-// Wire deps into services
-const deps = { db, logger };
+// Wire deps into services (the logger isn't wired: functions import it)
+const deps = { db, cache, mailer };
 const userService = createUserService({ deps });
 
 // Start your server with wired services
@@ -701,14 +707,19 @@ export const createUserTraced = trace(
 );
 ```
 
-If you need direct access to trace context (attributes, baggage, etc.), use the factory form:
+If you need direct access to trace context (attributes, baggage, etc.), read the ambient `ctx` inside the traced function:
 
 ```ts
-import { trace } from 'autotel';
-import { createUser } from '../domain/create-user';
+import { trace, ctx } from 'autotel';
+import {
+  createUser,
+  type CreateUserArgs,
+  type CreateUserDeps,
+} from '../domain/create-user';
 
 export const createUserTraced = trace(
-  (ctx) => async (args: CreateUserArgs, deps: CreateUserDeps) => {
+  'user.create',
+  async (args: CreateUserArgs, deps: CreateUserDeps) => {
     ctx.setAttribute(
       'user.email_domain',
       args.email.split('@')[1] ?? 'unknown',
@@ -757,7 +768,7 @@ type CreateUserDeps = {
 
 Use a named type alias only when the contract is intentionally looser than a specific implementation, e.g. the dep could be _any_ function with that shape, not one particular function.
 
-**Rule of thumb:** if there's one real implementation that gets injected at the composition root, use `typeof`. If the dep is a generic capability (like `logger: Logger`), a named type is fine.
+**Rule of thumb:** if there's one real implementation that gets injected at the composition root, use `typeof`. If the dep is a generic capability (like `clock: Clock`), a named type is fine.
 
 ---
 
@@ -787,18 +798,18 @@ For business logic, prefer functions.
 
 2. **Contract-first for inputs, intentional for outputs.** Define `Args` and `Deps` types explicitly before the function (they are the contract). For return types, derive for internal helpers using `Awaited<ReturnType<typeof fn>>`, but define explicitly for boundary/public APIs to prevent accidental contract changes. Never use `Parameters<typeof fn>` for Args/Deps.
 
-3. **Inject what you want to mock.** infrastructure (db, logger) and collaborators. Import pure utilities you won't mock (think `lodash`, `slugify`, math helpers), and inject only things that hit network, disk, or the clock.
+3. **Inject what you want to mock.** infrastructure (db, mailer) and collaborators. Import pure utilities you won't mock (think `lodash`, `slugify`, math helpers), and inject only things that hit network, disk, or the clock. The logger and tracer are the exception: import them, never inject them.
 
    Don't inject pure functions:
 
    ```typescript
    // ❌ Over-injecting
-   function createUser(args, deps: { db; logger; slugify; randomUUID }) {}
+   function createUser(args, deps: { db; mailer; slugify; randomUUID }) {}
 
    // ✅ Only inject what you'll mock
-   import { slugify } from 'slugify';
+   import slugify from 'slugify';
    import { randomUUID } from 'crypto';
-   function createUser(args, deps: { db; logger }) {}
+   function createUser(args, deps: { db; mailer }) {}
    ```
 
 4. **Trust validated input.** Core functions don't re-validate args. That's the boundary's job. See [Validation at the Boundary](../validation).
@@ -852,10 +863,9 @@ The function conforms to Args/Deps, not the other way around. For return types, 
 
 ```ts
 export type GetUserArgs = { userId: string };
-export type GetUserDeps = { db: Database; logger: Logger };
+export type GetUserDeps = { db: Database; cache: Cache };
 
 export async function getUser(args: GetUserArgs, deps: GetUserDeps) {
-  deps.logger.info(args.userId);
   return deps.db.findUser(args.userId);
 }
 
@@ -942,7 +952,7 @@ If you always derive, a refactor can silently change the return type and cascade
 // ❌ BAD: Args derived from function - inverts the contract
 export async function getUser(
   args: { userId: string },
-  deps: { db: Database; logger: Logger },
+  deps: { db: Database; cache: Cache },
 ) {
   // ...
 }
@@ -964,7 +974,7 @@ import { type AsyncResult, type ErrorOf } from 'awaitly';
 
 // ✅ Args and Deps: Define explicitly (contract-first)
 export type GetUserArgs = { userId: string };
-export type GetUserDeps = { db: Database; logger: Logger };
+export type GetUserDeps = { db: Database; cache: Cache };
 
 export async function getUser(
   args: GetUserArgs,
@@ -995,7 +1005,7 @@ For every function following `fn(args, deps)`:
 ```ts
 // 1. Define Args and Deps explicitly (contract-first)
 export type GetUserArgs = { userId: string };
-export type GetUserDeps = { db: Database; logger: Logger };
+export type GetUserDeps = { db: Database; cache: Cache };
 
 // 2. Define the function conforming to the contract
 export async function getUser(
@@ -1031,10 +1041,10 @@ Grouping related functions into an object (e.g. `userFns = { getUser, createUser
 ```ts
 // user-functions.ts — each function has its own deps
 export type GetUserArgs = { userId: string };
-export type GetUserDeps = { db: Database; logger: Logger };
+export type GetUserDeps = { db: Database; cache: Cache };
 
 export type CreateUserArgs = { name: string; email: string };
-export type CreateUserDeps = { db: Database; logger: Logger; mailer: Mailer };
+export type CreateUserDeps = { db: Database; mailer: Mailer };
 
 export async function getUser(args: GetUserArgs, deps: GetUserDeps) {
   // ...
@@ -1092,7 +1102,7 @@ fn(args, deps);
 ```
 
 - **args** → varies per call (input data)
-- **deps** → injected collaborators (db, cache, logger, other functions)
+- **deps** → injected collaborators (db, cache, mailer, other functions)
 
 No classes.
 No `this`.

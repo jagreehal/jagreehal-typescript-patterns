@@ -41,6 +41,8 @@ monorepo/
 └── oxlint.config.ts          # Base rules
 ```
 
+Name the shared package for what it is. "SDK" suggests a client for a remote API: something that makes HTTP calls on your behalf. If the package holds the rules and stores that every app calls in-process, `core` says that. The [worked example](https://github.com/jagreehal/production-api-design-patterns) calls it `@catalogue/core`, and its API, CLI and web app are thin callers of it. The examples below use `@myorg/sdk` for a package that really is a client: one that wraps calls to a remote API.
+
 ### Anti-Patterns to Avoid
 
 | Anti-Pattern | Why It Hurts |
@@ -471,32 +473,76 @@ packages:
   - 'apps/*'
 ```
 
+### Approve Install Scripts in the Repo
+
+pnpm does not run a dependency's install script until you approve it, and pnpm 12 refuses to install at all while one is unapproved. Record each decision in `pnpm-workspace.yaml` under `allowBuilds`, `true` or `false`, with a comment saying why:
+
+```yaml
+# pnpm-workspace.yaml
+allowBuilds:
+  # Postinstall is a version notice.
+  protobufjs: false
+  # The binary comes from its platform package (@esbuild/<os>-<arch>); the postinstall only checks it.
+  esbuild: false
+```
+
+An approval that lives only on your machine is not in the repo. The install works for you, then fails in CI and in `docker build`, which start from a fresh checkout. Each script you allow runs code from the registry on every install, so say no unless the package needs it to work.
+
 ### Turborepo Task Dependencies
 
 ```json
 // turbo.json
 {
-  "$schema": "https://turbo.build/schema.json",
+  "$schema": "https://turborepo.com/schema.json",
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "outputs": ["dist/**", ".output/**"]
     },
-    "test": {
-      "dependsOn": ["build"]
-    },
-    "lint": {},
-    "dev": {
-      "cache": false,
-      "persistent": true
-    }
+    "typecheck": { "dependsOn": ["^build"] },
+    "test": { "dependsOn": ["^build"] },
+    "dev": { "dependsOn": ["^build"], "cache": false, "persistent": true }
   }
 }
 ```
 
 `dependsOn: ["^build"]` means "build my dependencies first." When you run `turbo build` in the web app, Turborepo builds the SDK first, with no manual coordination.
 
-> **Note**: Each package must define matching scripts (`build`, `lint`, `test`) in its `package.json` for Turborepo to orchestrate them. Each package's build script defines its own outputs; Turborepo caches per-package. The `outputs` array lists all possible outputs across packages: `dist/**` for SDK packages, `.next/**` for Next.js apps, etc.
+This is the worked example's `turbo.json`. Its core package's `exports` point at `dist/`, so anything that reads the core's types needs `dist/` to exist. Typecheck and tests depend on `^build`, not on nothing. Type-aware lint has the same need. If lint runs outside Turborepo (one `oxlint` at the root), Turborepo cannot order it, so the script builds first:
+
+```json
+// package.json (root)
+"check": "oxfmt --check && turbo run build --filter=@catalogue/core && oxlint && turbo run typecheck test"
+```
+
+Without that build step, lint passes on your machine, where `dist/` is left over from last week, and fails in CI, where it is not. See [CI Gates](../ci-gates#ci-starts-from-nothing).
+
+> **Note**: Each package must define matching scripts (`build`, `lint`, `test`) in its `package.json` for Turborepo to orchestrate them. Each package's build script defines its own outputs; Turborepo caches per-package. The `outputs` array lists all possible outputs across packages: `dist/**` for SDK packages, `.next/**` for Next.js apps, `.output/**` for TanStack Start, etc.
+
+### Shipping One App
+
+An image for one app should not carry the whole workspace. `pnpm deploy` copies one package, with only its production dependencies, workspace packages included, into a folder. A multi-stage Dockerfile copies that folder and nothing else:
+
+```dockerfile
+FROM node:24-slim AS build
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN pnpm install --frozen-lockfile --filter @catalogue/api... \
+  && pnpm --filter @catalogue/core build \
+  && pnpm --filter @catalogue/api deploy --prod --legacy /out
+
+FROM node:24-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build --chown=node:node /out .
+USER node
+CMD ["node", "--import", "./src/instrumentation.ts", "src/server.ts"]
+```
+
+`--filter @catalogue/api...` installs the API and the workspace packages it depends on, not the other apps. The core is built because its `exports` point at `dist/`. `--legacy` keeps pnpm's older deploy mode, which does not need injected workspace packages. The final image has no compiler, no dev dependencies and no other apps, and runs as the `node` user.
+
+`COPY . .` sends whatever the build context holds, so `.dockerignore` decides what that is. Keep out `node_modules`, `dist`, `.turbo`, `.git`, every `.env`, and the apps and services this image does not run. [Running in production](https://jagreehal.github.io/production-api-design-patterns/operations/running-in-production/) walks through the example's image.
 
 ---
 
@@ -510,7 +556,11 @@ packages:
 
 4. **Explicit exports only.** Use tsup entry points. Ban `export *` with a lint rule to keep bundles lean.
 
-5. **Orchestrate with Turborepo.** Let dependency ordering happen automatically with `dependsOn: ["^build"]`.
+5. **Orchestrate with Turborepo.** Let dependency ordering happen automatically with `dependsOn: ["^build"]`. Anything that reads another package's types (typecheck, type-aware lint, tests) depends on `^build` when packages export `dist/`; a task run outside Turborepo builds first.
+
+6. **Approve install scripts in the repo.** List each one under `allowBuilds` with a reason. An approval on your machine does not reach CI or `docker build`.
+
+7. **Ship one app, not the workspace.** `pnpm --filter <app> deploy --prod` into a folder, and copy only that folder into the final image stage.
 
 ---
 

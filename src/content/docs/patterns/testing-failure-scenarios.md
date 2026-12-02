@@ -19,7 +19,8 @@ Simulate rate limiting to verify your retry logic and user experience:
 
 ```typescript
 // src/payments/charge-customer.test.int.ts
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { http, HttpResponse } from 'msw';
 import { server } from '../test-utils/msw-handlers';
 import { createCharge } from './charge-customer';
 
@@ -136,6 +137,7 @@ In a frontend, test how errors affect the user experience:
 // src/components/PaymentForm.test.tsx
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { server } from '../test-utils/msw-handlers';
 import { PaymentForm } from './PaymentForm';
 
@@ -160,14 +162,16 @@ describe('PaymentForm error handling', () => {
 
   it('shows loading state during retry', async () => {
     let attemptCount = 0;
+    let releaseRetry!: () => void;
+    const retryHeld = new Promise<void>((resolve) => { releaseRetry = resolve; });
 
     server.use(
       http.post('https://api.stripe.com/v1/charges', async () => {
         attemptCount++;
         if (attemptCount === 1) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
           return HttpResponse.json({ error: { message: 'Temporary failure' } }, { status: 503 });
         }
+        await retryHeld; // keep the retry in flight until the assertion has run
         return HttpResponse.json({ id: 'ch_test_123', status: 'succeeded' });
       })
     );
@@ -175,8 +179,10 @@ describe('PaymentForm error handling', () => {
     render(<PaymentForm />);
     // ... trigger payment
 
-    // Verify loading indicator appears during retry
+    // Verify loading indicator appears during retry, not just the first attempt
+    await waitFor(() => expect(attemptCount).toBe(2));
     expect(screen.getByText(/processing/i)).toBeInTheDocument();
+    releaseRetry();
   });
 });
 ```
@@ -210,7 +216,7 @@ it('handles payment service failure gracefully', async () => {
   }
 
   // Verify order was not created in database
-  const order = await prisma.order.findUnique({
+  const order = await prisma.order.findFirst({
     where: { customerId: 'cust_123' },
   });
   expect(order).toBeNull();

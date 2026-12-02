@@ -328,6 +328,7 @@ function ProductSearch() {
 ```tsx
 // Optimistic like button
 function LikeButton({ postId, initialLikes, isLiked }: LikeButtonProps) {
+  const [, startTransition] = useTransition();
   const [optimisticState, addOptimistic] = useOptimistic(
     { likes: initialLikes, isLiked },
     (state, action: 'like' | 'unlike') => ({
@@ -336,15 +337,19 @@ function LikeButton({ postId, initialLikes, isLiked }: LikeButtonProps) {
     })
   );
 
-  const toggleLike = async () => {
+  const toggleLike = () => {
     const action = optimisticState.isLiked ? 'unlike' : 'like';
 
-    // Update UI immediately
-    addOptimistic(action);
+    // Optimistic updates only apply inside a transition or action
+    startTransition(async () => {
+      // Update UI immediately
+      addOptimistic(action);
 
-    // Then sync with server
-    await fetch(`/api/posts/${postId}/like`, {
-      method: optimisticState.isLiked ? 'DELETE' : 'POST',
+      // Then sync with server. When the transition ends the optimistic value
+      // drops back to the props, so the parent must refetch initialLikes/isLiked.
+      await fetch(`/api/posts/${postId}/like`, {
+        method: action === 'unlike' ? 'DELETE' : 'POST',
+      });
     });
   };
 

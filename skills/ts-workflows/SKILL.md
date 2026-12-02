@@ -56,7 +56,7 @@ Read-only or idempotent-via-upsert steps can omit `compensate`.
 ```typescript
 import { allAsync, allSettledAsync, anyAsync } from 'awaitly';
 
-// allAsync -- fail fast on first error (like Promise.all for Results)
+// allAsync -- ok only if all succeed; returns the first err in array order (awaits items in order, so not fail-fast)
 const [profile, orders, recs] = await step('loadDashboard', () =>
   allAsync([deps.fetchProfile({ userId }), deps.fetchOrders({ userId }), deps.fetchRecs({ userId })])
 );
@@ -147,6 +147,22 @@ await step('chargePayment', () => deps.charge({ amount, idempotencyKey: `order-$
 });
 ```
 
+## Keep the Diagram in the Build
+
+Generate the workflow diagram from code with `awaitly-analyze` (XState MachineJSON), commit it, and fail a test when it drifts:
+
+```typescript
+// checkout.machine.test.ts
+import { analyze, renderMachineJSON } from 'awaitly-analyze';
+
+it('the committed checkout diagram matches the code', () => {
+  const machine = renderMachineJSON(analyze('src/checkout/checkout.ts').single());
+  expect(readFileSync('docs/machines/checkout.json', 'utf8')).toBe(`${JSON.stringify(machine, null, 2)}\n`);
+});
+```
+
+A script (`pnpm contracts`) writes the same JSON. Render it in docs with [autovisualizer](https://github.com/jagreehal/autovisualizer) (`<auto-visualizer src="/machines/checkout.json">`); its GitHub Action comments a before/after chart on PRs that change a machine.
+
 ## Rules
 
 1. Use `createWorkflow(deps).run()` for linear composition; `step(..., { compensate })` / `createSagaWorkflow` when steps need rollback.
@@ -158,3 +174,4 @@ await step('chargePayment', () => deps.charge({ amount, idempotencyKey: `order-$
 7. Make compensations safe, idempotent, observable, and bounded by timeouts.
 8. Test approval workflows by injecting approvals via `injectApproval` with `resumeState`.
 9. Every `step` / `step.try` / `step.retry` takes a string ID first; import from `'awaitly'` (sagas from `'awaitly/durable'`).
+10. Generate the workflow diagram with awaitly-analyze, commit it, and let a test fail when it drifts.

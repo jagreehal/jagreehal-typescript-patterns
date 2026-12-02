@@ -35,7 +35,7 @@ Go beyond `strict: true`. Add compiler flags that enforce type safety, native ru
 - **`noUncheckedIndexedAccess`**: Array/object indexing returns `T | undefined`, forcing explicit handling of missing elements.
 - **`exactOptionalPropertyTypes`**: `{ id?: string }` means the key is missing, not `undefined`. Prevents `{ id: undefined }`.
 - **`erasableSyntaxOnly`** (TS 5.8+): Bans enums and parameter properties. Code must be strippable by native runtimes (Node 22+, Bun, Deno).
-- **`verbatimModuleSyntax`**: Forces `import type` for types. Enforces dependency injection over runtime imports of infrastructure.
+- **`verbatimModuleSyntax`**: Forces `import type` for type-only imports. It does not block runtime imports of infrastructure (`import { db }` still compiles); a lint rule (`no-restricted-imports`) does that.
 - **`noUncheckedSideEffectImports`**: Verifies side-effect imports (`import "./polyfills"`) resolve to real files.
 
 ## ts-reset

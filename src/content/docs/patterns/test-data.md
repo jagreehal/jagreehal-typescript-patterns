@@ -25,7 +25,7 @@ The file naming convention lets you run them separately:
 vitest --exclude '**/*.test.int.ts'
 
 # Run only integration tests (requires database)
-vitest '**/*.test.int.ts'
+vitest .test.int.ts
 ```
 
 ### Vitest Configuration
@@ -47,6 +47,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    include: ['**/*.test.ts', '**/*.test.int.ts'], // the default include does not match *.test.int.ts
   },
 });
 ```

@@ -26,6 +26,6 @@ fn(args, deps)
 ```
 
 - **args**: What varies per call (userId, input data)
-- **deps**: Injected collaborators (database, logger, other functions)
+- **deps**: Injected collaborators (database, mailer, other functions); the logger and tracer are module imports, not deps
 
 This signature makes each function testable and composable, and puts its dependencies in plain sight.

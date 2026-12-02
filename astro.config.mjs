@@ -31,6 +31,13 @@ export default defineConfig({
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/jagreehal/jagreehal-typescript-patterns' },
       ],
+      head: [
+        // autovisualizer: draws <auto-visualizer> statecharts. Pinned to the release these pages were checked with.
+        {
+          tag: 'script',
+          attrs: { type: 'module', src: 'https://cdn.jsdelivr.net/npm/autovisualizer@0.10.0/public/embed/embed.js' },
+        },
+      ],
       sidebar: [
         {
           label: 'Core Patterns',
