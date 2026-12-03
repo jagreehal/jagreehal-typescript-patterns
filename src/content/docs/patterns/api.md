@@ -13,7 +13,7 @@ Now you need to expose it over HTTP.
 
 Many teams stumble here. They have clean internal code, but their API layer is a mess of inconsistent error formats, missing health checks, and ad-hoc security.
 
-> **Worked example**: [production-api-design-patterns](https://github.com/jagreehal/production-api-design-patterns) is a course catalogue API that implements every pattern in this chapter end to end, from Problem Details errors and If-Match saves to a CI gate on breaking contract changes. Its [book](https://jagreehal.github.io/production-api-design-patterns/) explains each decision.
+> **Worked example**: [production-api-design-patterns](https://github.com/jagreehal/production-api-design-patterns) is a course catalogue API that implements every pattern in this chapter end to end, from Problem Details errors and If-Match saves to a CI gate on breaking contract changes. Its [docs](https://jagreehal.github.io/production-api-design-patterns/) explain each decision.
 
 ---
 

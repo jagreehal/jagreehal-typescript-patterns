@@ -242,7 +242,7 @@ This architecture uses these tools:
 
 ## See It in One Codebase
 
-[production-api-design-patterns](https://github.com/jagreehal/production-api-design-patterns) applies these patterns to one production API: a shared core, thin HTTP, CLI and web callers, typed errors mapped to Problem Details, workflows generated into diagrams, traces, config from secret references, a container image, and CI that tests what ships. [Its book](https://jagreehal.github.io/production-api-design-patterns/) explains each decision as the version you might write first, the version kept, and why.
+[production-api-design-patterns](https://github.com/jagreehal/production-api-design-patterns) applies these patterns to one production API: a shared core, thin HTTP, CLI and web callers, typed errors mapped to Problem Details, workflows generated into diagrams, traces, config from secret references, a container image, and CI that tests what ships. [Its docs](https://jagreehal.github.io/production-api-design-patterns/) explain each decision as the version you might write first, the version kept, and why.
 
 ## Where to Go Next
 
