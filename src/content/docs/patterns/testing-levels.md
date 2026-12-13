@@ -9,7 +9,7 @@ _Previously: [Testing & Testability](../testing/). That pattern makes dependenci
 
 Teams lose time when test levels overlap. A browser test checks a loading state that a component test covers. An integration test repeats a parsing rule from a unit test. Three test files keep separate copies of the same API response.
 
-Assign each behaviour to the shallowest level that can prove it.
+**Each additional test must catch a distinct, plausible failure.** Four levels, each with one owner, are a practical way to apply that rule. They are a default, not a law: when a higher-level test catches a failure the cheaper one cannot, keep it.
 
 ## Four Levels, Four Owners
 
@@ -17,7 +17,7 @@ Assign each behaviour to the shallowest level that can prove it.
 | --- | --- | --- | --- |
 | **Unit** | Vitest | Pure logic | Network, DOM, orchestration |
 | **Integration** | Vitest and MSW | Orchestration and upstream contracts | Visual states, navigation |
-| **Component** | Storybook and play functions | The state matrix of one surface | Routing, full user journeys |
+| **Component** | Vitest browser mode and Storybook | The state matrix of one surface | Routing, full user journeys |
 | **Executable story** | Playwright | One user journey in a browser | Helper truth tables, full state matrices |
 
 A **surface** is one user-facing area that can render several states without navigation. A chat panel may show empty, loading, streaming, result, and error states.
@@ -40,6 +40,8 @@ flowchart TD
 ```
 
 An HTTP contract with no user journey stays at the integration level. The final branch asks you to refine the test boundary rather than send leftover behaviour to Playwright.
+
+"Shallowest" means the cheapest *reliable* evidence over the life of the code, not the fastest runner today. Don't extract a helper only so a test can move down: an interface that exists for the test is a cost, and a slightly broader test that survives refactoring can be cheaper to keep.
 
 If two levels claim the same behaviour, move the test down. Keep the higher-level test when risk crosses levels, such as an authentication redirect through its callback or a streamed API response reaching the rendered component.
 
@@ -113,18 +115,10 @@ The contract assertion catches fixture drift. Add a failure case for status mapp
 
 Treat each Storybook story as one state in a component's variation matrix. Keep the router and application journey outside the story.
 
+Separate two questions: who owns the state, and who owns the claim about it. A state someone would open belongs in the catalogue as a story. The assertion about it can live in a Vitest browser-mode test that mounts the story through `composeStories`, so the fixture exists once:
+
 ```tsx
-import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, within } from 'storybook/test';
-import { WeatherToolPart } from './WeatherToolPart';
-
-const meta = {
-  component: WeatherToolPart,
-} satisfies Meta<typeof WeatherToolPart>;
-
-export default meta;
-type Story = StoryObj<typeof meta>;
-
+// WeatherToolPart.stories.tsx — the state, browsable in Storybook
 export const Result: Story = {
   args: {
     state: 'output-available',
@@ -132,14 +126,33 @@ export const Result: Story = {
     temperature: 72,
     condition: 'Sunny',
   },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    await expect(canvas.getByText(/72°F/)).toBeInTheDocument();
-    await expect(canvas.getByText(/Sunny/)).toBeInTheDocument();
-  },
 };
 ```
+
+```tsx
+// WeatherToolPart.test.tsx — the claim, in Vitest browser mode
+import { composeStories } from '@storybook/react-vite';
+import { beforeAll, expect, test } from 'vitest';
+import { page } from 'vitest/browser';
+
+// Deferred: a top-level stories import runs meta's fn() spies before Vitest
+// has a suite, and collection fails with "failed to find the current suite".
+const load = async () => composeStories(await import('./WeatherToolPart.stories'));
+let stories: Awaited<ReturnType<typeof load>>;
+
+beforeAll(async () => {
+  stories = await load();
+});
+
+test('a completed call shows the temperature and the condition', async () => {
+  await stories.Result.run();
+
+  await expect.element(page.getByText(/72°F/)).toBeInTheDocument();
+  await expect.element(page.getByText(/Sunny/)).toBeInTheDocument();
+});
+```
+
+Both run in a real browser with the production stylesheet. Keep `expect` inside a story's `play` function when the interaction is the thing worth replaying, such as a stream arriving. A fixture that only proves a technical claim nobody browses can skip the story and live in the test alone.
 
 Add stories for meaningful states such as loading, result, and error. Test interactions that stay inside the component. Let Playwright own navigation between surfaces.
 
@@ -185,6 +198,12 @@ Choose the mock boundary from the responsibility of the test:
 | Executable story | Browser, first-party APIs, and application journey | Third-party service when a live call adds cost or instability |
 
 Keep shared fixtures in one place when two test levels need the same payload. Storybook and Playwright can share a chat-stream builder. Integration tests can share an HTTP response fixture and validate it against the boundary schema.
+
+Sharing stops fixtures drifting apart, but it also lets every level agree on the same mistake. If the shared fixture is the only evidence of a contract, nothing fails when the real upstream changes. Keep at least one independent check at the real boundary, sized to the risk: the schema assertion above, a provider sandbox, a periodic re-record, or for a model, evaluations and a loosely-asserting live smoke test.
+
+## Examples and Properties
+
+Level is one axis: how much of the system a test runs. Style is another. An example-based test pins a named case. A property-based test states a rule for any input or sequence of actions and lets a generator such as fast-check search for a counterexample: "no viewer ever sees another agency's row", "sorting returns the same rows in order". The level still decides where the claim lives; properties are usually cheapest at the unit level, over the same pure functions the examples cover.
 
 ## Choose an Executable Story API Mode
 
