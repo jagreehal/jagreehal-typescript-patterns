@@ -656,7 +656,7 @@ const result = await processInBatches(
   async (user, index) => {
     // Callback returns AsyncResult, consistent with the rest of awaitly
     const migrated = await migrateUser(user, deps);
-    if (!migrated) return err('MIGRATION_FAILED' as const);
+    if (!migrated) return err({ type: 'MIGRATION_FAILED' });
     return ok(migrated);
   },
   {

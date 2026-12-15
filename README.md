@@ -8,8 +8,6 @@ Production-ready patterns for building **testable**, **type-safe**, and **observ
 
 ## Agent Skills
 
-[![skills.sh](https://skills.sh/b/jagreehal/jagreehal-typescript-patterns)](https://skills.sh/jagreehal/jagreehal-typescript-patterns)
-
 The patterns ship as [Agent Skills](./skills) for Claude Code, Cursor, Codex and other agents:
 
 ```bash
