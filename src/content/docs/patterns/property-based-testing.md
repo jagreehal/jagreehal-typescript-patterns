@@ -5,7 +5,7 @@ description: "State the rule instead of picking inputs, then make sure the gener
 
 *Use this page when you are writing property-based tests, choosing a library, or deciding whether they are worth their CI time.*
 
-An example-based test checks the inputs you thought of. A property states a rule that must hold for every input, and a library generates hundreds of inputs to try to break it. That sounds strictly better. Graded by [mutation testing](../test-quality#coverage-is-an-attendance-register), a naive property suite can score *below* the hand-written tests it replaced. This page is about why, and what to do instead.
+An example-based test checks the inputs you thought of. A property states a rule that must hold for every input, and a library generates hundreds of inputs to try to break it. That sounds better. Graded by [mutation testing](../test-quality#coverage-is-an-attendance-register), a naive property suite can score *below* the hand-written tests it replaced. This page is about why, and what to do instead.
 
 ---
 
@@ -82,7 +82,7 @@ test.prop([fc.record({ subtotal, itemCount: fc.integer({ min: 1, max: 20 }), isM
 
 Test below, at and above each threshold. Only the value above catches `=== 5000` written in place of `>= 5000`.
 
-Property-based testing does not replace boundary thinking. It rewards it: you still find the thresholds and state every rule exactly, and each rule is then checked against hundreds of orders instead of the two or three you would type.
+You still find the thresholds and state every rule exactly. The library then checks each rule against hundreds of orders instead of the two or three you would type.
 
 ## Choosing a Library
 

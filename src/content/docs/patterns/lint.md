@@ -382,7 +382,7 @@ In each line the type system knew something precise and the code widened it or r
 [auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) is an Oxlint preset that encodes this. It bundles Dillon Mulroy's [anti-slop](https://github.com/dmmulroy/anti-slop) rules (credited in its `NOTICE.md`), turns on the type-aware rules, and adds over 300 of Oxlint's correctness rules with style rules left off. One command sets a project up:
 
 ```bash
-pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs4
+pnpm add -D -E auto-anti-slop oxlint@^1.94.0 tsrs@7.1.0-beta.tsrs4
 pnpm exec auto-anti-slop
 pnpm exec oxlint
 ```

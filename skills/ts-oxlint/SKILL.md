@@ -11,7 +11,7 @@ Enforce architectural patterns through lint rules that fail the build, instead o
 pnpm add -D -E oxlint @oxlint/plugins oxlint-tsgolint   # oxlint-tsgolint runs the type-aware rules (options.typeAware)
 ```
 
-Or start from the [auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) preset: `pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs4 && pnpm exec auto-anti-slop` writes `oxlint.config.ts`, baselines existing findings in `oxlint-suppressions.json`, and adds the agent lint hook. Extend it by spreading `rules`, `overrides` and `ignorePatterns`; a key you set replaces the preset's. It also fails cyclomatic complexity over 10 and cognitive complexity over 15 (see ts-complexity).
+Or start from the [auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) preset: `pnpm add -D -E auto-anti-slop oxlint@^1.94.0 tsrs@7.1.0-beta.tsrs4 && pnpm exec auto-anti-slop` writes `oxlint.config.ts`, baselines existing findings in `oxlint-suppressions.json`, and adds the agent lint hook. Extend it by spreading `rules`, `overrides` and `ignorePatterns`; a key you set replaces the preset's. It also fails cyclomatic complexity over 10 and cognitive complexity over 15 (see ts-complexity).
 
 Pin `oxlint` and `@oxlint/plugins` to the same exact version. The package needs `"type": "module"` for Oxlint to load a `.ts` config and plugin.
 
@@ -129,7 +129,7 @@ export default defineConfig({
 Ban `unknown` past the boundary, chained and unexplained casts, runtime `typeof` on known values and module mocking. Start from the [auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) preset (bundles Dillon Mulroy's anti-slop rules plus Oxlint correctness rules, style off):
 
 ```bash
-pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs4   # tsrs is beta-only: pin the version the preset documents
+pnpm add -D -E auto-anti-slop oxlint@^1.94.0 tsrs@7.1.0-beta.tsrs4   # tsrs is beta-only: pin the version the preset documents
 pnpm exec auto-anti-slop                                    # writes oxlint.config.ts unless one exists
 ```
 

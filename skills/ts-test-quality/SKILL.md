@@ -21,8 +21,9 @@ Some tests cannot fail by construction, and a linter finds them in milliseconds.
 
 ## Mutation Testing with Stryker
 
+`stryker.config.json`:
+
 ```json
-// stryker.config.json
 {
   "testRunner": "vitest",
   "plugins": ["@stryker-mutator/vitest-runner"],
