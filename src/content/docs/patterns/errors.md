@@ -339,7 +339,7 @@ When a flow becomes a reusable unit, name it with `createWorkflow()`. It is `run
 import { createWorkflow } from 'awaitly';
 
 // Declare dependencies → error union computed automatically
-const loadUserData = createWorkflow({ getUser, getPosts, enrichUser });
+const loadUserData = createWorkflow('loadUserData', { getUser, getPosts, enrichUser });
 
 const result = await loadUserData.run(async ({ steps }) => {
   const user = await steps.getUser(userId);
@@ -376,7 +376,7 @@ const result = await run<{ user: User; posts: Post[] }, AllErrors>(async ({ step
 | Approach | Use when |
 | --- | --- |
 | `run(deps, fn)` | Default. Errors inferred, steps auto-bound |
-| `createWorkflow(deps)` | Reusable or production flows: caching, resume, retries, events |
+| `createWorkflow('name', deps)` | Reusable or production flows: caching, resume, retries, events |
 | `run<T, Errors<[...]>>(fn)` with `step('id', ...)` | Dynamic deps, with the error union derived from your functions |
 
 Avoid bare `run(fn)` with no deps and no type parameters: the compiler has nothing to infer from, so `result.error` is typed as `UnexpectedError` alone.
@@ -652,7 +652,7 @@ async function ensureFunds(balance: Balance, amount: number): AsyncResult<Balanc
     : ok(balance);
 }
 
-const transfer = createWorkflow({ fetchUser, getBalance, ensureFunds });
+const transfer = createWorkflow('transfer', { fetchUser, getBalance, ensureFunds });
 
 const result = await transfer.run(async ({ steps }) => {
   const user = await steps.fetchUser(args.userId);
@@ -689,7 +689,7 @@ When composing functions, error types accumulate automatically:
 // getPosts returns Result<Post[], { type: 'FETCH_ERROR' }>
 // enrichUser returns Result<EnrichedUser, { type: 'ENRICHMENT_FAILED' }>
 
-const loadUserData = createWorkflow({ getUser, getPosts, enrichUser });
+const loadUserData = createWorkflow('loadUserData', { getUser, getPosts, enrichUser });
 
 const result = await loadUserData.run(async ({ steps }) => {
   const user = await steps.getUser(userId);
@@ -949,7 +949,7 @@ async function getPosts(
 }
 
 // Compose with createWorkflow, binding deps where the functions are passed in
-const getUserWithPosts = createWorkflow({
+const getUserWithPosts = createWorkflow('getUserWithPosts', {
   getUser: (userId: string) => getUser({ userId }, deps),
   getPosts: (userId: string) => getPosts({ userId }, deps),
 });

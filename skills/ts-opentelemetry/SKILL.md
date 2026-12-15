@@ -41,7 +41,7 @@ const myFunction = trace('myFunction', async (args: MyArgs, deps: MyDeps) => {
 
 ## awaitly Workflows
 
-awaitly opens its own spans for `run()`, `workflow.run()`, every `step()`, every retry attempt, and every `step.all`/`step.race` scope. `init()` registers the provider those spans write to, so you add nothing else.
+awaitly opens its own spans for `run()`, `workflow.run()`, every `step()`, every retry attempt, and every `step.all`/`step.allSettled`/`step.race` scope. `init()` registers the provider those spans write to, so you add nothing else.
 
 Skip `trace()` on a workflow callback or a step function. awaitly already opened that span, and the wrapper reports the same call twice.
 

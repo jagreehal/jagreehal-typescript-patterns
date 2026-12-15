@@ -79,7 +79,7 @@ Retry and timeout are built into `awaitly`. Use them at the workflow level:
 ```typescript
 import { createWorkflow } from 'awaitly';
 
-const loadUserData = createWorkflow({ getUser, getPosts });
+const loadUserData = createWorkflow('loadUserData', { getUser, getPosts });
 
 const result = await loadUserData.run(async ({ step }) => {
   // Retry with exponential backoff (every step takes a string ID first)
@@ -124,7 +124,7 @@ When a dependency should *always* get the same policy, declare it once where you
 ```typescript
 import { createWorkflow, retry, timeout } from 'awaitly';
 
-const loadUserData = createWorkflow({
+const loadUserData = createWorkflow('loadUserData', {
   // timeout applies per attempt; retry wraps it
   getUser: retry(timeout(getUser, 2000), { attempts: 3, backoff: 'exponential' }),
   getPosts,
@@ -440,7 +440,7 @@ if (!result.ok && isStepTimeoutError(result.error)) {
 Sometimes you need to retry a multi-step operation. Use `step.retry()` to wrap the entire sequence:
 
 ```typescript
-const syncUserToProvider = createWorkflow({ findUser, syncUser, markSynced });
+const syncUserToProvider = createWorkflow('syncUserToProvider', { findUser, syncUser, markSynced });
 
 const result = await syncUserToProvider.run(async ({ step }) => {
   // Retry the whole operation
@@ -509,7 +509,7 @@ async function getUser(
 }
 
 // Workflow adds resilience
-const loadUser = createWorkflow({ getUser });
+const loadUser = createWorkflow('loadUser', { getUser });
 
 const result = await loadUser.run(async ({ step }) => {
   // Retry with exponential backoff and timeout

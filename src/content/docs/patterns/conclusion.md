@@ -116,7 +116,7 @@ export const createUser = trace(
 );
 
 // 6. Workflow composition with resilience (if needed)
-const createUserWithRetry = createWorkflow({ createUser });
+const createUserWithRetry = createWorkflow('createUserWithRetry', { createUser });
 
 export async function createUserWorkflow(
   args: CreateUserArgs,

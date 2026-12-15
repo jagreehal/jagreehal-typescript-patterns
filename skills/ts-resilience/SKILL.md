@@ -21,7 +21,7 @@ Put resilience (retries, timeouts, circuit breakers) at the **workflow level** a
 ```typescript
 import { createWorkflow } from 'awaitly';
 
-const workflow = createWorkflow({ getUser });
+const workflow = createWorkflow('loadUser', { getUser });
 
 const result = await workflow.run(async ({ step }) => {
   const data = await step.retry(
@@ -83,7 +83,7 @@ When a dependency always needs the same policy, declare it once where you wire d
 ```typescript
 import { createWorkflow, retry, timeout } from 'awaitly';
 
-const workflow = createWorkflow({
+const workflow = createWorkflow('loadUser', {
   getUser: retry(timeout(getUser, 2000), { attempts: 3, backoff: 'exponential' }), // timeout per attempt
 });
 
@@ -104,7 +104,7 @@ const apiBreaker = createCircuitBreaker('external-api', {
   windowSize: 60000,      // Failure counting window
 });
 
-// step.try's error must be in the workflow's union: createWorkflow(deps, { errors: ['SERVICE_UNAVAILABLE'] })
+// step.try's error must be in the workflow's union: createWorkflow('name', deps, { errors: ['SERVICE_UNAVAILABLE'] })
 const data = await step.try(
   'externalApi',
   () => apiBreaker.execute(() => fetchFromExternalApi()),

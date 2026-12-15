@@ -109,7 +109,7 @@ Now compose them with a workflow:
 ```typescript
 // Pass operations to createWorkflow - they're used for error type inference
 // and handed back to the callback as bound `steps`
-const checkout = createWorkflow({ chargePayment, reserveInventory, createOrder });
+const checkout = createWorkflow('checkout', { chargePayment, reserveInventory, createOrder });
 
 const result = await checkout.run(async ({ steps }) => {
   // steps mirrors { chargePayment, reserveInventory, createOrder }
@@ -524,7 +524,7 @@ Your dashboard loads user profile, recent orders, and recommendations. Sequentia
 ```typescript
 import { allAsync, createWorkflow } from 'awaitly';
 
-const loadDashboard = createWorkflow({ fetchProfile, fetchOrders, fetchRecommendations });
+const loadDashboard = createWorkflow('loadDashboard', { fetchProfile, fetchOrders, fetchRecommendations });
 
 const result = await loadDashboard.run(async ({ step, deps }) => {
   // Run all three in parallel - fail fast if any fails
@@ -565,34 +565,25 @@ const result = await step('loadDashboard', async () => {
 
 Note: Cancellation requires support at the fetch layer (e.g., `fetch` with `signal`, or your HTTP client's abort mechanism). Without it, requests complete even after abort is called. If `allAsync` doesn't fail fast, you'll need a helper that aborts when the first failure is observed.
 
-### Collecting All Errors with allSettledAsync
+### Collecting All Errors with step.allSettled
 
-When you need to know all failures (not just the first), use `allSettledAsync`:
+When you need to know all failures (not just the first), use `step.allSettled`. Each operation runs as its own step, and the run carries on with what succeeded:
 
 ```typescript
-import { allSettledAsync } from 'awaitly';
+const result = await loadDashboard.run(async ({ step, deps }) => {
+  const { values, errors } = await step.allSettled('dashboard', {
+    profile: () => deps.fetchProfile({ userId }),
+    orders: () => deps.fetchOrders({ userId, limit: 5 }),
+    recommendations: () => deps.fetchRecommendations({ userId }),
+  });
 
-// allSettledAsync waits for all operations and collects any errors
-const result = await allSettledAsync([
-  fetchProfile({ userId }),
-  fetchOrders({ userId, limit: 5 }),
-  fetchRecommendations({ userId }),
-]);
-
-if (result.ok) {
-  // ALL succeeded - result.value is tuple of unwrapped values
-  const [profile, orders, recs] = result.value;
-  return { profile, orders, recommendations: recs };
-} else {
-  // ONE OR MORE failed - result.error is an array of { error } objects
-  console.log('Failures:', result.error.map(e => e.error));
-  // Handle gracefully or return error
-}
+  // values holds what succeeded, by key; errors holds every failure, in declaration order
+  if (errors.length > 0) console.log('Failures:', errors.map((e) => e.type));
+  return values;
+});
 ```
 
-**Note:** Unlike `Promise.allSettled()`, this returns a Result: `ok` if all succeed, `err` if any fail. That matches awaitly's convention that all functions return Results.
-
-Use it when you want to report all failures at once rather than stopping at the first error. For "partial success", where you continue with whatever succeeded, check each result after using `Promise.allSettled()`.
+A failed operation doesn't end the run: its error goes into `errors` and stays out of the run's own error union. An operation that throws still ends the run. Use it to report every failure at once, or to carry on with partial results. Don't reach for `Promise.allSettled()` inside a workflow: its calls run outside the steps, so they get no caching, resume or spans. Outside a workflow, `allSettledAsync` from `awaitly` collects the errors into a single Result.
 
 ### Racing to First Success
 
@@ -621,7 +612,7 @@ if (result.ok) {
 Some operations depend on others:
 
 ```typescript
-const userDashboard = createWorkflow({ fetchUser, fetchPosts, fetchFriends, fetchSettings });
+const userDashboard = createWorkflow('userDashboard', { fetchUser, fetchPosts, fetchFriends, fetchSettings });
 
 const result = await userDashboard.run(async ({ steps, step, deps }) => {
   // Fetch user first
@@ -775,6 +766,7 @@ async function processRefundRequest(refundId: string, orderId: string) {
   // Workflow with approval; the collector records every completed step.
   // approvalStep is a dep so its PendingApproval | ApprovalRejected errors join the union.
   const refundWorkflow = createWorkflow(
+    'refund',
     { calculateRefund, processRefund, approvalStep },
     { onEvent: collector.handleEvent }
   );
@@ -834,7 +826,7 @@ const updatedState = injectApproval(state, {
 });
 
 // Resume: run the same workflow body with the updated state
-const workflow = createWorkflow({ calculateRefund, processRefund, approvalStep });
+const workflow = createWorkflow('refund', { calculateRefund, processRefund, approvalStep });
 const result = await workflow.run(async ({ steps, step }) => {
   const refund = await steps.calculateRefund({ orderId });                // Replayed from state
   const approval = await step('refundApproval', approvalStep, {
@@ -887,7 +879,7 @@ const resumeState = injectApproval(emptyState, {
 });
 
 // Workflow uses cached approval from resumeState
-const workflow = createWorkflow({ calculateRefund, processRefund, approvalStep });
+const workflow = createWorkflow('refund', { calculateRefund, processRefund, approvalStep });
 
 const result = await workflow.run(async ({ steps, step }) => {
   const refund = await steps.calculateRefund({ orderId });
@@ -1073,7 +1065,7 @@ The [worked example](https://github.com/jagreehal/production-api-design-patterns
 | -------------------------- | -------------------- | ------------------------------------------ |
 | Linear multi-step          | `createWorkflow`     | `steps.fn()`, `step('id', fn)`             |
 | Multi-step with rollback   | `createSagaWorkflow` | `step('id', action, { compensate })`       |
-| Independent parallel calls | `createWorkflow`     | `allAsync()`, `allSettledAsync()`          |
+| Independent parallel calls | `createWorkflow`     | `allAsync()`, `step.allSettled()`          |
 | First success wins         | `createWorkflow`     | `anyAsync()`                               |
 | High-volume processing     | `processInBatches`   | Rate limits, checkpoints                   |
 | Human approval             | `createApprovalStep` | `isPendingApproval()`, `injectApproval()`  |
@@ -1092,7 +1084,7 @@ The [worked example](https://github.com/jagreehal/production-api-design-patterns
 
 5. **Return minimal, stable values from steps.** awaitly serializes step return values into workflow state. Return IDs and small immutable data, not full objects, secrets, or PII.
 
-6. **Use parallel operations for independent calls.** `allAsync` for mandatory data; `allSettledAsync` when you need all errors reported. Add `step.retry('id', ...)` and `step.withTimeout('id', ...)` from [Resilience Patterns](..//resilience) when needed.
+6. **Use parallel operations for independent calls.** `allAsync` for mandatory data; `step.allSettled` when you need all errors reported. Add `step.retry('id', ...)` and `step.withTimeout('id', ...)` from [Resilience Patterns](..//resilience) when needed.
 
 7. **Respect rate limits with `processInBatches`.** Avoid overwhelming downstream systems. Use cursor-based checkpoints for resume capability.
 
@@ -1110,6 +1102,7 @@ Workflows emit events as they execute:
 
 ```typescript
 const checkout = createWorkflow(
+  'checkout',
   { chargePayment, reserveInventory, createOrder },
   {
     onEvent: (event) => {

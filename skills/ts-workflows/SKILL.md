@@ -12,7 +12,7 @@ Pass Result-returning operations to `createWorkflow`, then call `.run()` (workfl
 ```typescript
 import { createWorkflow } from 'awaitly';
 
-const checkout = createWorkflow({ chargePayment, reserveInventory, createOrder });
+const checkout = createWorkflow('checkout', { chargePayment, reserveInventory, createOrder });
 
 const result = await checkout.run(async ({ steps }) => {
   const payment = await steps.chargePayment({ amount: 99, method: 'card_xxx' });
@@ -54,15 +54,18 @@ Read-only or idempotent-via-upsert steps can omit `compensate`.
 ## Parallel Execution
 
 ```typescript
-import { allAsync, allSettledAsync, anyAsync } from 'awaitly';
+import { allAsync, anyAsync } from 'awaitly';
 
 // allAsync -- ok only if all succeed; returns the first err in array order (awaits items in order, so not fail-fast)
 const [profile, orders, recs] = await step('loadDashboard', () =>
   allAsync([deps.fetchProfile({ userId }), deps.fetchOrders({ userId }), deps.fetchRecs({ userId })])
 );
 
-// allSettledAsync -- collect ALL errors, ok only if all succeed
-const result = await allSettledAsync([op1(), op2(), op3()]);
+// step.allSettled -- run every check and keep every failure; the run carries on
+const { values, errors } = await step.allSettled('checks', {
+  name: () => deps.checkName(n),
+  age: () => deps.checkAge(a),
+});
 
 // anyAsync -- first success wins (failover pattern)
 const result = await anyAsync([fetchFromPrimary(id), fetchFromBackup(id)]);
@@ -119,7 +122,7 @@ const refundFlow = async ({ step, deps }) => {
 
 // Run -- pauses at approval
 const collector = createResumeStateCollector();
-const workflow = createWorkflow({ calculateRefund, processRefund }, { onEvent: collector.handleEvent });
+const workflow = createWorkflow('refund', { calculateRefund, processRefund }, { onEvent: collector.handleEvent });
 const result = await workflow.run(refundFlow);
 
 if (!result.ok && isPendingApproval(result.error)) {
@@ -129,7 +132,7 @@ if (!result.ok && isPendingApproval(result.error)) {
 // Resume after approval
 const state = deserializeResumeState(JSON.parse(saved.state));
 const updated = injectApproval(state, { stepKey: approvalKey, value: { approvedBy: '...' } });
-const resumed = await createWorkflow({ calculateRefund, processRefund }, { resumeState: updated }).run(refundFlow);
+const resumed = await createWorkflow('refund', { calculateRefund, processRefund }, { resumeState: updated }).run(refundFlow);
 ```
 
 The approval step's `key` option must match the `stepKey` you inject.
@@ -165,11 +168,11 @@ A script (`pnpm contracts`) writes the same JSON. Render it in docs with [autovi
 
 ## Rules
 
-1. Use `createWorkflow(deps).run()` for linear composition; `step(..., { compensate })` / `createSagaWorkflow` when steps need rollback.
+1. Use `createWorkflow('name', deps).run()` for linear composition; `step(..., { compensate })` / `createSagaWorkflow` when steps need rollback.
 2. Make all side-effecting steps idempotent. Use idempotency keys for financial operations.
 3. Persist state (`collector.getResumeState()`) after each step in critical workflows.
 4. Return minimal, JSON-serializable values from steps (IDs, not full objects or secrets).
-5. Use `allAsync` for mandatory parallel data; `allSettledAsync` to collect all errors.
+5. Use `allAsync` for mandatory parallel data; `step.allSettled` to collect all errors. No `Promise.all`/`allSettled`/`race` inside a workflow.
 6. Use `processInBatches` with cursor-based checkpoints for large-scale processing.
 7. Make compensations safe, idempotent, observable, and bounded by timeouts.
 8. Test approval workflows by injecting approvals via `injectApproval` with `resumeState`.

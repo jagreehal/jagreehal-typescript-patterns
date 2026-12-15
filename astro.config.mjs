@@ -3,7 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightThemeNova from 'starlight-theme-nova';
 import tailwindcss from '@tailwindcss/vite';
-import astroMermaid from 'astro-mermaid';
+import remarkOndine from './src/remark-ondine.mjs';
 
 // Use base path for GitHub Pages deployment
 // For local development, you can override with: BASE=/ pnpm dev
@@ -17,8 +17,10 @@ export default defineConfig({
   redirects: {
     '/patterns/eslint': `${base.replace(/\/$/, '')}/patterns/lint`,
   },
+  markdown: {
+    remarkPlugins: [remarkOndine],
+  },
   integrations: [
-    astroMermaid(),
     starlight({
       title: 'TypeScript Patterns',
       description: 'Production-ready patterns for testable, type-safe TypeScript applications',
@@ -36,6 +38,18 @@ export default defineConfig({
         {
           tag: 'script',
           attrs: { type: 'module', src: 'https://cdn.jsdelivr.net/npm/autovisualizer@0.10.0/public/embed/embed.js' },
+        },
+        // ondine-player: steps through the Mermaid diagrams remark-ondine compiled. Pinned like autovisualizer.
+        {
+          tag: 'script',
+          attrs: { src: 'https://cdn.jsdelivr.net/npm/ondine-player@0.1.1/dist/ondine-player.element.js' },
+        },
+        // Give the players Starlight's light/dark choice, and follow the theme toggle.
+        {
+          tag: 'script',
+          content: `const syncOndine = () => { const dark = document.documentElement.dataset.theme === 'dark'; document.querySelectorAll('ondine-player').forEach((p) => dark ? p.setAttribute('theme', 'dark') : p.removeAttribute('theme')); };
+document.addEventListener('DOMContentLoaded', syncOndine);
+new MutationObserver(syncOndine).observe(document.documentElement, { attributeFilter: ['data-theme'] });`,
         },
       ],
       sidebar: [
