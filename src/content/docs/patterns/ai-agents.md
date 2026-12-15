@@ -485,7 +485,7 @@ Do not suppress a rule or add a cast to make lint pass.
 A spec asks the agent to run the linter. A hook makes it happen. Claude Code, Codex and Cursor can each run a command when the agent ends its turn and hand the output back as the next instruction. Point that hook at the linter, scoped to the files `git status` shows as changed, and every turn ends with the agent fixing its own findings before you read a line.
 
 ```bash
-pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs5
+pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs4
 pnpm exec auto-anti-slop   # writes the config, the baseline and the hooks
 ```
 

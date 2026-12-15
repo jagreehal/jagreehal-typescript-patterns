@@ -109,7 +109,7 @@ else
 fi
 ```
 
-Treat a survivor on a changed line the way you treat a failing test. `--incremental` speeds up repeat runs by reusing `reports/stryker-incremental.json`; it only helps if you cache that file between runs, and it does not choose which files to mutate.
+Treat a survivor on a changed line the way you treat a failing test. `--incremental` speeds up repeat runs by reusing `reports/stryker-incremental.json`; it only helps if you cache that file between runs, and it does not choose which files to mutate. It also reuses a mutant's result whenever the code and tests are unchanged, so it cannot tell when [property-based tests](../property-based-testing#what-it-costs) run with a new seed or more runs. Fix the seed on runs that use `--incremental`, and run with `--force` when you change either.
 
 ---
 

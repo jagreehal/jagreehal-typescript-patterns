@@ -89,5 +89,6 @@ Move the test down when a lower level can answer the same question with less set
 ## Related Patterns
 
 - [Testing & Testability](../testing) is where injected deps make these tests cheap to write.
+- [Property-Based Testing](../property-based-testing) generates the inputs, and uses mutation testing to check they reach the boundaries.
 - [CI Gates and Triage](../ci-gates) runs the mutation check on changed files and decides what blocks a merge.
 - [AI Coding Agents](../ai-agents#the-verdict-comes-from-the-run) applies the same standard to tests an agent wrote.

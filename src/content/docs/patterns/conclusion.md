@@ -248,7 +248,7 @@ This architecture uses these tools:
 
 Beyond the core patterns, you can explore:
 
-- **Property-based testing:** Generate thousands of test cases automatically
+- **[Property-based testing](../property-based-testing):** State the rule and let a library generate the inputs, aimed at the boundaries that matter
 - **Contract testing:** Verify API contracts between services
 - **Distributed tracing:** Trace requests across multiple services
 - **Continuous profiling:** Find bottlenecks in production as well as during load tests

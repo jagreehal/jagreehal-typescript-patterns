@@ -382,7 +382,7 @@ In each line the type system knew something precise and the code widened it or r
 [auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) is an Oxlint preset that encodes this. It bundles Dillon Mulroy's [anti-slop](https://github.com/dmmulroy/anti-slop) rules (credited in its `NOTICE.md`), turns on the type-aware rules, and adds over 300 of Oxlint's correctness rules with style rules left off. One command sets a project up:
 
 ```bash
-pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs5
+pnpm add -D -E auto-anti-slop oxlint tsrs@7.1.0-beta.tsrs4
 pnpm exec auto-anti-slop
 pnpm exec oxlint
 ```
@@ -435,6 +435,7 @@ Two habits make these rules work with agents. Each diagnostic is written as an i
 4. **Fail the build on violations.** Rules should be `'error'`, not `'warn'`.
 5. **Lint for discarded evidence.** Ban `unknown` past the boundary and unexplained casts. Start from a preset and extend it by spreading.
 6. **Baseline existing code.** Record today's findings so only new ones fail, and let the baseline only shrink.
+7. **Limit complexity per function.** The preset fails cyclomatic complexity over 10 and cognitive complexity over 15. [Complexity Limits](../complexity) covers false positives, overrides and the refactors that lower a score honestly.
 
 TypeScript enforces types and Oxlint enforces patterns. Together they catch violations before code ships.
 
