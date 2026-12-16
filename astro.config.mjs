@@ -81,6 +81,7 @@ new MutationObserver(syncOndine).observe(document.documentElement, { attributeFi
           label: 'Enforcement',
           items: [
             { label: 'Configuration at Startup', slug: 'patterns/configuration' },
+            { label: 'Feature Flags', slug: 'patterns/feature-flags' },
             { label: 'TypeScript Config', slug: 'patterns/typescript-config' },
             { label: 'Lint Rules', slug: 'patterns/lint' },
             { label: 'Complexity Limits', slug: 'patterns/complexity' },

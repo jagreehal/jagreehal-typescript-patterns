@@ -40,7 +40,7 @@ If a test fails when it runs beside other tests, treat it as a bug and don't fil
 
 ## Agents Verify Goals; CI Needs Journeys
 
-An agent driving a browser through Playwright MCP is a good way to explore a feature, hunt a flake, or reproduce a production report. Keep it out of the PR gate. The agent's exploration ends in a committed, deterministic spec that you review like any other: no `waitForTimeout`, locators by role, assertions that cannot pass early. Re-run the spec twice on its own; don't commit a journey that only passes under the agent loop. Give the agent a refusal list too: it must not re-prove in a browser any claim that a cheaper test level already owns. [AI Coding Agents](../ai-agents#the-verdict-comes-from-the-run) has the rest of that contract.
+An agent driving a browser through Playwright MCP is a good way to explore a feature, hunt a flake, or reproduce a production report. Keep it out of the PR gate. To attack a PR, give the agent the diff and the description and tell it to break each claimed behaviour against a preview build, returning screenshots or video of what failed. Discard an exploration that found nothing: kept exploratory tests overlap the suite and pin details nobody promised, so they fail on harmless changes. One that found a failure ends in a committed, deterministic spec that you review like any other: no `waitForTimeout`, locators by role, assertions that cannot pass early. Re-run the spec twice on its own; don't commit a journey that only passes under the agent loop. Give the agent a refusal list too: it must not re-prove in a browser any claim that a cheaper test level already owns. [AI Coding Agents](../ai-agents#the-verdict-comes-from-the-run) has the rest of that contract.
 
 ---
 

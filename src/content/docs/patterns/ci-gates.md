@@ -23,6 +23,10 @@ Regression versus stale expectation is the bucket you will get wrong. The questi
 
 Hold two rules. Do not fix during triage; sort first, or you will fix the easy failure and rationalise the real one. And do not go green by subtraction. Deleting a test or stripping its assertions changes behaviour, so review it as a behaviour change.
 
+### When an Agent Fixes CI
+
+An agent that repairs red builds on its own follows the same triage, in writing. Before it edits anything, it names the bucket for each failure in the PR description. For a regression it fixes the code. It changes an expected value only for a stale expectation, and only when the same PR changes the behaviour that test describes. It does not retry, skip, delete or loosen a test to get to green. Run [mutation testing](#run-mutation-testing-on-what-changed) on the lines it touched: a weakened assertion shows up as a survivor. A person approves the merge.
+
 ## Gate on What Someone Can Act On
 
 If a CI gate fires on things the author cannot act on, someone disables it within a fortnight and the one useful check goes with it. Add one gate, watch it for a week, then add the next. A gate that cannot be satisfied is a bug in the gate.

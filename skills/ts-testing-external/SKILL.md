@@ -44,7 +44,7 @@ Use provider sandbox environments with magic values for deterministic responses.
 | PayPal     | Amount/field      | Specific amount triggers error           |
 | Adyen      | Cardholder name   | `DECLINED` -> Refused                    |
 
-In CI, keep sandbox tests small (smoke-level) and push error-path coverage to MSW/nock to avoid rate limits.
+In CI, keep sandbox tests small (smoke-level) and push error-path coverage to MSW/nock to avoid rate limits. A large browser suite can record its third-party calls against the sandbox once and replay them on every run; re-record on a schedule so recordings cannot drift from the provider.
 
 ## MSW (Mock Service Worker)
 

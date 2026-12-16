@@ -43,7 +43,7 @@ The [12-Factor App](https://12factor.net/config) methodology states: "Store conf
 
 The original 12-factor guidance predates modern security practices. We distinguish between:
 
-- **Non-sensitive config** (PORT, NODE_ENV, feature flags): Safe in `process.env`
+- **Non-sensitive config** (PORT, NODE_ENV, per-deployment switches): Safe in `process.env`. Flags you change while the app runs are runtime data; see [Feature Flags](../feature-flags)
 - **Secrets** (API keys, database passwords, tokens): Must be loaded into memory from secret managers, never in `process.env`
 
 **Why secrets shouldn't be in `process.env`:**
@@ -534,7 +534,7 @@ const config = resolve({
 
 | Source | Use For | Never Use For |
 |--------|---------|---------------|
-| `process.env` | Port, Node Env, Feature Flags | API Keys, DB Passwords |
+| `process.env` | Port, Node Env, per-deployment switches | API Keys, DB Passwords, runtime flags |
 | Secret Managers | API Keys, DB Passwords, Tokens | Static config |
 | `.env` files | Local development only | Production |
 

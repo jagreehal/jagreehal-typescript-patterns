@@ -78,7 +78,14 @@ If any check fails, fix before presenting. Never present code with known issues.
 
 ### Lint Before the Agent Stops
 
-A spec asks the agent to lint; a stop hook makes it happen. Claude Code, Codex and Cursor can run a command when the agent ends its turn and hand the output back. Point it at the linter, scoped to files `git status` shows as changed. `pnpm exec auto-anti-slop` writes the hook into `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`, plus a lint section in `AGENTS.md`. The agent gets one retry, so an unsatisfiable rule is logged, not looped on, and a committed baseline means the hook reports only what this turn introduced (see ts-oxlint). Never suppress a rule or add a cast to pass.
+A spec asks the agent to lint; a stop hook makes it happen. Claude Code, Codex, Cursor, GitHub Copilot and Gemini CLI can run a command when the agent ends its turn and hand the output back. Point it at the linter, scoped to files `git status` shows as changed. `pnpm exec auto-anti-slop` writes the hook into `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.github/hooks/auto-anti-slop.json` and `.gemini/settings.json`, plus a lint section in `AGENTS.md`. The agent gets one retry, so an unsatisfiable rule is logged, not looped on, and a committed baseline means the hook reports only what this turn introduced (see ts-oxlint). Never suppress a rule or add a cast to pass.
+
+### Agents That Fix, Explore and Rewrite
+
+- **Fixing CI:** the agent names each failure's triage bucket (regression, stale expectation, cascade, environment, flaky) before editing. It changes an expected value only when the same PR changes that behaviour, and never retries, skips, deletes or loosens a test to go green. Mutation-test the lines it touched.
+- **Exploring:** give a browser agent the diff and PR description and tell it to break each claimed behaviour against a preview build, with screenshots or video. Discard an exploration that found nothing; turn a found failure into a committed, deterministic spec.
+- **Rewriting:** pin current behaviour first (threshold examples, properties, a mutation score on the old code). The rewrite passes that suite unchanged at the same score or better, behind a release flag (see ts-feature-flags).
+- **Reviewing:** route human review by risk. A bot can approve low-risk changes; a person presses merge and owns what ships.
 
 ## Spec-Driven Development Phases
 
@@ -101,3 +108,4 @@ Refine by observation: wrong pattern repeated = add explicit example; unnecessar
 6. Keep the spec current: version control it and review changes to it.
 7. Verified means observed: report a deploy or fix as working only after seeing the user-visible outcome and its telemetry arrive.
 8. Lint before the agent stops: a stop hook lints changed files and hands errors back.
+9. Agents that fix CI triage first and never go green by subtraction; agents that rewrite pin behaviour first and ship behind a release flag.

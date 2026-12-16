@@ -211,6 +211,8 @@ Executable stories must use real first-party APIs wherever the test environment 
 
 Control third-party providers through a sandbox or a test adapter inside the running server. The browser still calls the real application API, so the journey covers the first-party path.
 
+A large suite can record its third-party calls against the sandbox once and replay them on every run, which keeps it fast and stops a slow provider from failing it. Re-record on a schedule, so the recordings cannot drift from the provider unnoticed.
+
 Use a Playwright route mock as a fallback when CI cannot run the application API or when the test must force a browser-facing transport failure:
 
 ```typescript

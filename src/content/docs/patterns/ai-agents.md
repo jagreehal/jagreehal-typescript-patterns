@@ -482,14 +482,14 @@ Do not suppress a rule or add a cast to make lint pass.
 
 ### Lint Before the Agent Stops
 
-A spec asks the agent to run the linter. A hook makes it happen. Claude Code, Codex and Cursor can each run a command when the agent ends its turn and hand the output back as the next instruction. Point that hook at the linter, scoped to the files `git status` shows as changed, and every turn ends with the agent fixing its own findings before you read a line.
+A spec asks the agent to run the linter. A hook makes it happen. Claude Code, Codex, Cursor, GitHub Copilot and Gemini CLI can each run a command when the agent ends its turn and hand the output back as the next instruction. Point that hook at the linter, scoped to the files `git status` shows as changed, and every turn ends with the agent fixing its own findings before you read a line.
 
 ```bash
 pnpm add -D -E auto-anti-slop oxlint@^1.94.0 tsrs@7.1.0-beta.tsrs4
 pnpm exec auto-anti-slop   # writes the config, the baseline and the hooks
 ```
 
-[auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) writes the hook into `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`, and a lint section into `AGENTS.md`. Two details keep the loop honest. The agent gets one retry, so a rule it cannot satisfy is logged rather than looped on forever. And findings in code that predates the preset sit in a committed baseline, so the hook reports only what this turn introduced. [Enforcing Patterns with Oxlint](../lint#lint-for-discarded-evidence) covers the rules themselves.
+[auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) writes the hook into `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.github/hooks/auto-anti-slop.json` and `.gemini/settings.json`, and a lint section into `AGENTS.md`. Two details keep the loop honest. The agent gets one retry, so a rule it cannot satisfy is logged rather than looped on forever. And findings in code that predates the preset sit in a committed baseline, so the hook reports only what this turn introduced. [Enforcing Patterns with Oxlint](../lint#lint-for-discarded-evidence) covers the rules themselves.
 
 ### The Verdict Comes From the Run
 
@@ -502,9 +502,11 @@ An agent that grades its own homework converges on whatever it finds easy to cla
 - **Cap the iterations.** At the cap, the agent reports the goal as unmet and stops.
 - **Mark what the run didn't verify.** The agent labels anything it wrote from reading a diff rather than from a test run. You will spend more time undoing a confident explanation of an unverified claim than you would have spent verifying it.
 
-**Agents verify goals; CI needs journeys.** An agent driving a browser through Playwright MCP is a good way to explore a feature or reproduce a report, and it stays out of the PR gate. The exploration ends in a committed, deterministic spec that you review like any other; [Browser Journeys](../browser-journeys#agents-verify-goals-ci-needs-journeys) has the checklist.
+**Agents verify goals; CI needs journeys.** An agent driving a browser through Playwright MCP is a good way to explore a feature, attack a PR, or reproduce a report, and it stays out of the PR gate. Discard an exploration that found nothing. One that found a failure ends in a committed, deterministic spec that you review like any other; [Browser Journeys](../browser-journeys#agents-verify-goals-ci-needs-journeys) has the checklist.
 
 Ask for evidence proportionate to the change. A bug fix comes with a test that failed before the fix; that failing-first run is the cheapest credible signal you can get. A refactor comes with no new assertions, and you should be suspicious of one that does. A performance claim comes with a measurement. When an agent reports coverage, ask for the [mutation score](../test-quality#coverage-is-an-attendance-register) on the changed files instead; an agent can reach 100% coverage with tests that assert nothing, and a survivor on a line it wrote is a test it still owes you.
+
+A rewrite needs the most evidence. An agent can rewrite a module in an afternoon, and the edge cases the old code learned from years of bug reports disappear with it. Pin the current behaviour before the rewrite starts: examples at every threshold, [properties](../property-based-testing) for the rules, and a mutation score on the old code. The rewrite passes that suite unchanged, at the same score or better, and ships behind a [release flag](../feature-flags) so you can switch back.
 
 ### Human Oversight Remains Essential
 
@@ -516,6 +518,8 @@ Self-verification catches mechanical errors. It doesn't catch:
 - Subtle bugs that pass tests
 
 **Rule:** Never commit AI-generated code you couldn't explain to a colleague. If you can't trace the logic, don't ship it.
+
+Route review by risk. A review bot can approve a dependency bump or a copy change, and request a person with the right domain knowledge for the rest. Either way, a person presses merge and owns what ships. After an incident, ask which gate was missing.
 
 ---
 
