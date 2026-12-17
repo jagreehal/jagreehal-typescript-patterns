@@ -107,6 +107,10 @@ A fixed seed with the same settings reproduces a run: right for benchmarks, CI o
 
 Hegel favours small values: only 5.9% of its draws from £0 to £500 were £300 or more, against about 38% for the others. If bugs live at large values, add them to the generator. Effect's `checkEffect` returns a result instead of throwing; return `false` from a failing property, because a thrown error is a defect and is not shrunk.
 
+### Properties in component tests
+
+Properties are not only for pure functions. In Vitest browser mode, render the component inside `asyncProperty`, assert, then `unmount()` before the next run; 25 runs take about a second. State rules a named example tends to miss, such as "any failed call keeps its error text hidden until opened": a named test that only checks after the click passes when the details open by default, and the property fails. Add `fast-check` to `optimizeDeps.include` in the browser config, or Vite discovers it mid-run and reloads the page.
+
 ## Cost
 
 Property tests cost properties × runs × check time. Mutation testing costs mutants × tests per mutant × test time. Property tests under Stryker multiply both. At 1 ms per check, 10× the runs took 7× longer in Vitest and 4.5× in Stryker. An `--incremental` run with nothing changed still runs the whole suite once.

@@ -352,11 +352,11 @@ export const SlowResponse: Story = {
 
 ### Stories Show States; Tests Own Claims
 
-A story shows a state someone would open. A test makes a claim about it. Keep them in separate files, and keep the data both need in a fixtures module so neither imports the other:
+A story shows a state someone would open. A test makes a claim about it. Keep them in separate files, and keep the data both need in a test-data module so neither imports the other:
 
 ```
 LoginForm.tsx
-LoginForm.fixtures.ts   // the data both files use
+LoginForm.test-data.ts   // the data both files use
 LoginForm.stories.tsx   // what a person can see
 LoginForm.test.tsx      // what a person can do, in Vitest browser mode
 ```
@@ -367,7 +367,7 @@ A `play` function may drive the UI into a state worth showing, such as a filled 
 // LoginForm.stories.tsx
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn, userEvent, within } from 'storybook/test';
-import { validUser } from './LoginForm.fixtures';
+import { validUser } from './LoginForm.test-data';
 import { LoginForm } from './LoginForm';
 
 const meta: Meta<typeof LoginForm> = {
@@ -402,7 +402,7 @@ The behaviour lives in a Vitest browser-mode test that renders the component dir
 import { expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
-import { validUser } from './LoginForm.fixtures';
+import { validUser } from './LoginForm.test-data';
 import { LoginForm } from './LoginForm';
 
 test('submits the email and password', async () => {
@@ -429,7 +429,7 @@ test('an empty submit names both missing fields', async () => {
 Two rules keep the split honest:
 
 - **The number of stories does not grow with the number of tests.** If the sidebar starts listing behaviours ("Search ignores whitespace", "Delete prevents duplicate submissions"), those are tests posing as stories.
-- **Use `composeStories` only when a story carries setup.** When a story needs providers, MSW handlers or a `play` that reaches the state, compose it in the test so you don't copy that setup. Otherwise render the component. [Testing Levels](../../testing-levels#level-3-component-tests-own-a-surface) shows both.
+- **A test never imports its stories.** It renders the component and takes every step itself, so it reads top to bottom in one file. Share providers and MSW handlers as modules the story and the test both import. [Testing Levels](../../testing-levels#level-3-component-tests-own-a-surface) lists what each file holds.
 
 Stories still earn their keep without assertions. The Storybook Vitest addon renders every story in CI, so a story that throws fails the build, and accessibility and visual checks run on the same stories.
 

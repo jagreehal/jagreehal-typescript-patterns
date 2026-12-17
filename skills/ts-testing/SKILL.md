@@ -3,7 +3,7 @@ name: ts-testing
 description: "Use when writing unit or integration tests for TypeScript functions following the fn(args, deps) pattern."
 ---
 
-To check whether these tests would catch a real fault (mutation testing, property-based testing), see ts-test-quality.
+To check whether these tests would catch a real fault (mutation testing, property-based testing), see ts-test-quality. For React component tests and stories, see ts-react.
 
 ## Core Pattern: `fn(args, deps)`
 

@@ -115,10 +115,10 @@ The contract assertion catches fixture drift. Add a failure case for status mapp
 
 Treat each Storybook story as one state in a component's variation matrix. Keep the router and application journey outside the story.
 
-A story shows a state. A test makes a claim about it. Keep them in separate files, and put the data both need in a fixtures module so neither imports the other:
+A story shows a state. A test makes a claim about it. Keep them in separate files, and put the data both need in a test-data module so neither imports the other:
 
 ```tsx
-// WeatherToolPart.fixtures.ts: the data, shared
+// WeatherToolPart.test-data.ts: the data, shared
 export const result: WeatherToolInvocation = {
   toolCallId: 'c1',
   state: 'output-available',
@@ -136,7 +136,7 @@ import { expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
 import { WeatherToolPart } from './WeatherToolPart';
-import { result } from './WeatherToolPart.fixtures';
+import { result } from './WeatherToolPart.test-data';
 
 test('a completed call shows the temperature and the condition', async () => {
   await render(<WeatherToolPart invocation={result} />);
@@ -148,23 +148,28 @@ test('a completed call shows the temperature and the condition', async () => {
 
 Both run in a real browser with the production stylesheet. A designer opens the same state the test proves.
 
-| Shape | State lives in | Claim lives in | Use it when |
-|---|---|---|---|
-| Shared fixture | `*.fixtures.ts`, shown by a story | `.test.tsx`, plain `render` | The default: the state deserves the catalogue and the story is args only |
-| Composed story | the story | `.test.tsx`, through `composeStories` | The story carries setup the test would otherwise copy: providers, MSW handlers, a `play` that reaches the state |
-| Test only | the test | the test | The fixture proves a mechanic nobody browses |
+Each file's name says what it is, and it holds only that:
 
-When you compose, defer the stories import into `beforeAll`. A top-level import runs `meta`'s `fn()` spies before Vitest has a suite, and collection fails with "failed to find the current suite".
+| File | Holds | Never holds |
+|---|---|---|
+| `Thing.tsx` | the component | |
+| `Thing.stories.tsx` | states: args, and a `play` only to click through to a state | `expect` |
+| `Thing.test.tsx` | the claims, and every step a test takes to reach its state | an import of the stories |
+| `Thing.test-data.ts` | the data the stories and the tests both use (`test-data.ts` when the folder is the component's own) | assertions, test helpers |
 
-Two rules keep the split honest. A `play` function reaches a state and never asserts: opening a dialog for a designer is a story, and checking that cancelling keeps the record and restores focus is a test. And the number of stories does not grow with the number of tests. A sidebar that lists behaviours ("Search ignores whitespace") is full of tests posing as stories.
+Test data is not a test, but only stories and tests use it, and the name says so. A lint rule (`no-restricted-imports` on `**/*.test-data`) stops app code importing it, and Vitest's `*.test.tsx` glob does not match it, so it never runs as a test. A fixture that proves a mechanic nobody browses stays in its test file.
+
+Three rules keep the split honest. A `play` function reaches a state and never asserts: opening a dialog for a designer is a story, and checking that cancelling keeps the record and restores focus is a test. A test never imports its stories: it renders the component and takes every step itself, so it reads top to bottom in one file and does not depend on Storybook's setup. When a story and a test need the same setup, such as an MSW handler or a provider, share it as a module both import. And the number of stories does not grow with the number of tests. A sidebar that lists behaviours ("Search ignores whitespace") is full of tests posing as stories.
 
 Stories still earn their keep without assertions. The Storybook Vitest addon renders every story in CI, so a story that throws fails the build, and accessibility and visual checks run on the same stories.
 
 Add stories for meaningful states such as loading, result, and error. Test interactions that stay inside the component. Let Playwright own navigation between surfaces.
 
+Tests can say what a story cannot: *for any input*. A [property](../property-based-testing) over generated tool calls ("any failed call keeps its error text hidden until you open it") catches a fault a named example misses when the example forgets to check the state before the click. A few dozen runs in a real browser take about a second.
+
 Render the real children. A `vi.mock` on a child component tests a tree that never runs in production, and it ties the test to which file imports which. A view that takes its data and handlers as props needs no mocks; its container fetches and passes them down (see [Components and Responsibilities](../react/components)). If a child is expensive, let the parent accept it as a prop or a slot.
 
-Most component tests need no MSW either: a view's loading, error and empty states are fixtures. Use MSW at this level for a container, or for a composed story that carries handlers.
+Most component tests need no MSW either: a view's loading, error and empty states are examples. Use MSW at this level for a container: the story and the test each install the same shared handler.
 
 Write one claim per test, so a red test names what broke. One test that walks required fields, then email format, then submission fails with one name for four causes.
 
