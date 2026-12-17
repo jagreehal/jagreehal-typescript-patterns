@@ -74,6 +74,56 @@ export function Dialog({ isOpen, onClose, title, children }: DialogProps) {
 }
 ```
 
+### Testing the Dialog
+
+Test what a keyboard user gets, in Vitest browser mode, with one claim per test:
+
+```tsx
+// components/Dialog.test.tsx
+import { useState } from 'react';
+import { expect, test } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { render } from 'vitest-browser-react';
+import { Dialog } from './Dialog';
+
+function Settings() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Open settings</button>
+      <Dialog isOpen={open} onClose={() => setOpen(false)} title="Settings">
+        <label>
+          Username <input />
+        </label>
+        <button>Save</button>
+      </Dialog>
+    </>
+  );
+}
+
+test('opening the dialog moves focus inside it', async () => {
+  await render(<Settings />);
+
+  await page.getByRole('button', { name: 'Open settings' }).click();
+
+  await expect.element(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+  await expect.element(page.getByLabelText('Username')).toHaveFocus();
+});
+
+test('Escape closes the dialog and returns focus to the button that opened it', async () => {
+  await render(<Settings />);
+  const trigger = page.getByRole('button', { name: 'Open settings' });
+  await trigger.click();
+
+  await userEvent.keyboard('{Escape}');
+
+  await expect.element(page.getByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});
+```
+
+Open the dialog with `dialog.setAttribute('open', '')` instead of `showModal()` and both tests fail: focus never moves in, and Escape does nothing. Name the opener in the test rather than checking `document.activeElement`; an assertion that the active element has focus cannot fail.
+
 ### Custom menus and popovers
 
 Native `<dialog>` gives you focus trapping and Escape for free. Custom overlays (dropdowns, menus, comboboxes) get none of it. If you build one, you must handle:

@@ -102,7 +102,7 @@ Both are mandatory. Use `QueryErrorResetBoundary` + `ErrorBoundary` + `Suspense`
 
 ## Storybook-First Development with MSW
 
-Build stories with MSW before wiring to real backends. Every component has a paired story covering: default, loading, empty, error, edge cases. Use `fn()` for handlers. Use `msw-storybook-addon` with `resetMockDb()` in decorators. Feature flow storyboards use play functions for multi-step demos.
+Build stories with MSW before wiring to real backends. Every component has a paired story covering: default, loading, empty, error, edge cases. Use `fn()` for handlers. Use `msw-storybook-addon` with `resetMockDb()` in decorators. Feature flow storyboards use play functions for multi-step demos. A `play` only reaches a state; it never asserts. Claims live in a `.test.tsx` beside the story, in Vitest browser mode, rendering the component with data from a shared `*.fixtures.ts`. Use `composeStories` only when the story carries setup (providers, MSW handlers, a `play` that reaches the state). Story count must not grow with test count. Component tests render real children (no `vi.mock` on components; pass props or slots), keep MSW for containers, and make one claim per test. Test dialogs by what a keyboard user gets: focus moves in on open, Escape closes and returns focus to the opener.
 
 ## React Hook Form + Zod
 

@@ -30,8 +30,8 @@ For multi-step features (checkout, onboarding, wizards), create **storyboard sto
 
 ```tsx
 // features/checkout/Checkout.stories.tsx
-import type { Meta, StoryObj } from '@storybook/react';
-import { within, userEvent, expect } from '@storybook/test';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { within, userEvent } from 'storybook/test';
 import { http, HttpResponse, delay } from 'msw';
 
 const meta: Meta<typeof CheckoutFlow> = {
@@ -53,13 +53,13 @@ export const Step2_Shipping: Story = { args: { initialStep: 'shipping' } };
 export const Step3_Payment: Story = { args: { initialStep: 'payment' } };
 export const Step4_Confirmation: Story = { args: { initialStep: 'confirmation' } };
 
-// Full flow story with play function -the "storyboard"
+// The "storyboard": play walks the whole flow so a stakeholder can watch it.
+// It reaches each step and asserts nothing; the claims live in Checkout.test.tsx.
 export const FullCheckoutFlow: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
     // Step 1: Review cart
-    await expect(canvas.getByText(/your cart/i)).toBeInTheDocument();
     await userEvent.click(canvas.getByRole('button', { name: /proceed to checkout/i }));
 
     // Step 2: Enter shipping
@@ -70,9 +70,6 @@ export const FullCheckoutFlow: Story = {
     // Step 3: Enter payment
     await userEvent.type(canvas.getByLabelText(/card number/i), '4242424242424242');
     await userEvent.click(canvas.getByRole('button', { name: /place order/i }));
-
-    // Step 4: Confirmation
-    await expect(canvas.getByText(/order confirmed/i)).toBeInTheDocument();
   },
 };
 
@@ -97,7 +94,7 @@ export const PaymentDeclined: Story = {
 3. **Add MSW handlers.** Simulate API responses
 4. **Demo to stakeholders.** Get feedback before backend is ready
 5. **Wire to real backend.** Replace MSW with real API
-6. **Keep stories.** They become regression tests
+6. **Keep stories.** Every story renders in CI as a smoke check. The claims about behaviour live in Vitest browser-mode tests beside them (see below)
 
 Storybook-first lets you run **parallel frontend/backend development** and catch UX issues before they're expensive to fix.
 
@@ -123,8 +120,8 @@ Storybook is your:
 
 ```tsx
 // UserCard.stories.tsx
-import type { Meta, StoryObj } from '@storybook/react';
-import { fn } from '@storybook/test';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { fn } from 'storybook/test';
 import { UserCard } from './UserCard';
 
 const meta: Meta<typeof UserCard> = {
@@ -237,8 +234,8 @@ export function UserProfileContainer() {
 ```tsx
 // UserProfile.stories.tsx -framework-agnostic (no router addons needed)
 import React from 'react';
-import type { Meta, StoryObj } from '@storybook/react';
-import { fn } from '@storybook/test';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { fn } from 'storybook/test';
 import { http, HttpResponse, delay } from 'msw';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { UserProfileByIdContainer } from './UserProfileByIdContainer';
@@ -353,20 +350,30 @@ export const SlowResponse: Story = {
 };
 ```
 
-### Example: Interactive Story with Play Function
+### Stories Show States; Tests Own Claims
+
+A story shows a state someone would open. A test makes a claim about it. Keep them in separate files, and keep the data both need in a fixtures module so neither imports the other:
+
+```
+LoginForm.tsx
+LoginForm.fixtures.ts   // the data both files use
+LoginForm.stories.tsx   // what a person can see
+LoginForm.test.tsx      // what a person can do, in Vitest browser mode
+```
+
+A `play` function may drive the UI into a state worth showing, such as a filled form or a visible validation error. It never asserts:
 
 ```tsx
 // LoginForm.stories.tsx
-import type { Meta, StoryObj } from '@storybook/react';
-import { expect, fn, userEvent, within } from '@storybook/test';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { fn, userEvent, within } from 'storybook/test';
+import { validUser } from './LoginForm.fixtures';
 import { LoginForm } from './LoginForm';
 
 const meta: Meta<typeof LoginForm> = {
   title: 'Forms/LoginForm',
   component: LoginForm,
-  args: {
-    onSubmit: fn(),
-  },
+  args: { onSubmit: fn() },
 };
 
 export default meta;
@@ -374,47 +381,57 @@ type Story = StoryObj<typeof LoginForm>;
 
 export const Default: Story = {};
 
-export const FilledForm: Story = {
+export const Filled: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-
-    await userEvent.type(canvas.getByLabelText(/email/i), 'user@example.com');
-    await userEvent.type(canvas.getByLabelText(/password/i), 'password123');
-  },
-};
-
-export const SubmissionFlow: Story = {
-  play: async ({ canvasElement, args }) => {
-    const canvas = within(canvasElement);
-
-    // Fill the form
-    await userEvent.type(canvas.getByLabelText(/email/i), 'user@example.com');
-    await userEvent.type(canvas.getByLabelText(/password/i), 'password123');
-
-    // Submit
-    await userEvent.click(canvas.getByRole('button', { name: /sign in/i }));
-
-    // Verify handler was called with correct data
-    await expect(args.onSubmit).toHaveBeenCalledWith({
-      email: 'user@example.com',
-      password: 'password123',
-    });
+    await userEvent.type(canvas.getByLabelText(/email/i), validUser.email);
+    await userEvent.type(canvas.getByLabelText(/password/i), validUser.password);
   },
 };
 
 export const ValidationErrors: Story = {
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    // Submit without filling form
-    await userEvent.click(canvas.getByRole('button', { name: /sign in/i }));
-
-    // Check for validation errors
-    await expect(canvas.getByText(/email is required/i)).toBeInTheDocument();
-    await expect(canvas.getByText(/password is required/i)).toBeInTheDocument();
-  },
+  play: ({ canvasElement }) =>
+    userEvent.click(within(canvasElement).getByRole('button', { name: /sign in/i })),
 };
 ```
+
+The behaviour lives in a Vitest browser-mode test that renders the component directly:
+
+```tsx
+// LoginForm.test.tsx
+import { expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-react';
+import { validUser } from './LoginForm.fixtures';
+import { LoginForm } from './LoginForm';
+
+test('submits the email and password', async () => {
+  const onSubmit = vi.fn();
+  await render(<LoginForm onSubmit={onSubmit} />);
+
+  await page.getByLabelText(/email/i).fill(validUser.email);
+  await page.getByLabelText(/password/i).fill(validUser.password);
+  await page.getByRole('button', { name: /sign in/i }).click();
+
+  expect(onSubmit).toHaveBeenCalledWith(validUser);
+});
+
+test('an empty submit names both missing fields', async () => {
+  await render(<LoginForm onSubmit={vi.fn()} />);
+
+  await page.getByRole('button', { name: /sign in/i }).click();
+
+  await expect.element(page.getByText(/email is required/i)).toBeVisible();
+  await expect.element(page.getByText(/password is required/i)).toBeVisible();
+});
+```
+
+Two rules keep the split honest:
+
+- **The number of stories does not grow with the number of tests.** If the sidebar starts listing behaviours ("Search ignores whitespace", "Delete prevents duplicate submissions"), those are tests posing as stories.
+- **Use `composeStories` only when a story carries setup.** When a story needs providers, MSW handlers or a `play` that reaches the state, compose it in the test so you don't copy that setup. Otherwise render the component. [Testing Levels](../../testing-levels#level-3-component-tests-own-a-surface) shows both.
+
+Stories still earn their keep without assertions. The Storybook Vitest addon renders every story in CI, so a story that throws fails the build, and accessibility and visual checks run on the same stories.
 
 ---
 
