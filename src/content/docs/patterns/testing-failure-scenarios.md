@@ -20,7 +20,7 @@ Simulate rate limiting to verify your retry logic and user experience:
 ```typescript
 // src/payments/charge-customer.test.int.ts
 import { describe, it, expect } from 'vitest';
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse } from 'msw/http';
 import { server } from '../test-utils/msw-handlers';
 import { createCharge } from './charge-customer';
 
@@ -137,7 +137,7 @@ In a frontend, test how errors affect the user experience:
 // src/components/PaymentForm.test.tsx
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse } from 'msw/http';
 import { server } from '../test-utils/msw-handlers';
 import { PaymentForm } from './PaymentForm';
 

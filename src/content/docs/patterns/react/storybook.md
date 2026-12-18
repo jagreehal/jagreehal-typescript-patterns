@@ -1,6 +1,6 @@
 ---
 title: "Storybook-First Development"
-description: "Get feature flows working in Storybook before wiring real backends; every component gets stories."
+description: "Get feature flows working in Storybook before wiring real backends; every screen gets a story per state."
 sidebar:
   order: 9
 ---
@@ -32,7 +32,7 @@ For multi-step features (checkout, onboarding, wizards), create **storyboard sto
 // features/checkout/Checkout.stories.tsx
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { within, userEvent } from 'storybook/test';
-import { http, HttpResponse, delay } from 'msw';
+import { http, HttpResponse } from 'msw/http';
 
 const meta: Meta<typeof CheckoutFlow> = {
   title: 'Flows/Checkout',
@@ -40,7 +40,7 @@ const meta: Meta<typeof CheckoutFlow> = {
   parameters: {
     layout: 'fullscreen',
     // MSW handlers for the entire flow
-    msw: { handlers: checkoutHandlers },
+    msw: checkoutHandlers,
   },
 };
 
@@ -76,13 +76,11 @@ export const FullCheckoutFlow: Story = {
 // Edge case flows
 export const PaymentDeclined: Story = {
   parameters: {
-    msw: {
-      handlers: [
-        // First match wins, so the override goes before the defaults
-        http.post('/api/orders', () => HttpResponse.json({ error: 'Card declined' }, { status: 402 })),
-        ...checkoutHandlers,
-      ],
-    },
+    msw: [
+      // A story's list replaces the meta's. First match wins, so the override goes before the defaults
+      http.post('/api/orders', () => HttpResponse.json({ error: 'Card declined' }, { status: 402 })),
+      ...checkoutHandlers,
+    ],
   },
 };
 ```
@@ -100,18 +98,18 @@ Storybook-first lets you run **parallel frontend/backend development** and catch
 
 ---
 
-## Storybook: Required for Every Component
+## Storybook: Required for Every Screen
 
 Rules:
 
-- Every component must have a paired story.
-- Stories must cover key variants: default, loading, empty, error, edge cases
+- Every view a user opens must have a paired story file, and each story is one state of it. A shared primitive (Button, Badge) needs its own stories only if you publish it as a library: see [Stories Show States, Not Components](../storybook-states).
+- Stories must cover the key states: default, loading, empty, error, edge cases
 - Stories should use DI handlers (fake actions).
 - For data-driven components, use MSW (required) to mock API responses.
 
 Storybook is your:
 
-- component catalog
+- gallery of screen states
 - regression surface
 - living documentation
 - **stakeholder demo environment**
@@ -236,7 +234,8 @@ export function UserProfileContainer() {
 import React from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn } from 'storybook/test';
-import { http, HttpResponse, delay } from 'msw';
+import { http, HttpResponse } from 'msw/http';
+import { delay } from 'msw/utils/delay';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { UserProfileByIdContainer } from './UserProfileByIdContainer';
 
@@ -277,13 +276,11 @@ export const Default: Story = {
     handlers: { table: { disable: true } },
   },
   parameters: {
-    msw: {
-      handlers: [
-        http.get('/api/users/:id', () => {
-          return HttpResponse.json(mockUser);
-        }),
-      ],
-    },
+    msw: [
+      http.get('/api/users/:id', () => {
+        return HttpResponse.json(mockUser);
+      }),
+    ],
   },
 };
 
@@ -296,14 +293,12 @@ export const Loading: Story = {
     handlers: { table: { disable: true } },
   },
   parameters: {
-    msw: {
-      handlers: [
-        http.get('/api/users/:id', async () => {
-          await delay('infinite');
-          return HttpResponse.json(mockUser);
-        }),
-      ],
-    },
+    msw: [
+      http.get('/api/users/:id', async () => {
+        await delay('infinite');
+        return HttpResponse.json(mockUser);
+      }),
+    ],
   },
 };
 
@@ -316,16 +311,14 @@ export const Error: Story = {
     handlers: { table: { disable: true } },
   },
   parameters: {
-    msw: {
-      handlers: [
-        http.get('/api/users/:id', () => {
-          return HttpResponse.json(
-            { error: 'User not found' },
-            { status: 404 }
-          );
-        }),
-      ],
-    },
+    msw: [
+      http.get('/api/users/:id', () => {
+        return HttpResponse.json(
+          { error: 'User not found' },
+          { status: 404 }
+        );
+      }),
+    ],
   },
 };
 
@@ -338,14 +331,12 @@ export const SlowResponse: Story = {
     handlers: { table: { disable: true } },
   },
   parameters: {
-    msw: {
-      handlers: [
-        http.get('/api/users/:id', async () => {
-          await delay(2000);
-          return HttpResponse.json(mockUser);
-        }),
-      ],
-    },
+    msw: [
+      http.get('/api/users/:id', async () => {
+        await delay(2000);
+        return HttpResponse.json(mockUser);
+      }),
+    ],
   },
 };
 ```
@@ -437,5 +428,6 @@ Stories still earn their keep without assertions. The Storybook Vitest addon ren
 
 ## Related Pages
 
+- [Stories Show States, Not Components](../storybook-states) for why this beats a component catalogue.
 - [Testing and MSW](../testing) for the deterministic responses stories rely on.
 - [Components and Responsibilities](../components) for the injected handlers that make stories cheap.

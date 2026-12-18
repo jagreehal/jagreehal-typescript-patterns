@@ -102,7 +102,35 @@ Both are mandatory. Use `QueryErrorResetBoundary` + `ErrorBoundary` + `Suspense`
 
 ## Storybook-First Development with MSW
 
-Build stories with MSW before wiring to real backends. Every component has a paired story covering: default, loading, empty, error, edge cases. Use `fn()` for handlers. Use `msw-storybook-addon` with `resetMockDb()` in decorators. Feature flow storyboards use play functions for multi-step demos. A `play` only reaches a state; it never asserts. Claims live in a `.test.tsx` beside the story, in Vitest browser mode, rendering the component with data from a shared `*.test-data.ts` (`test-data.ts` in a component's own folder). A test never imports its stories: it takes every step itself, and shares providers and MSW handlers with the story as modules both import. Story count must not grow with test count. Component tests render real children (no `vi.mock` on components; pass props or slots), keep MSW for containers, and make one claim per test. Test dialogs by what a keyboard user gets: focus moves in on open, Escape closes and returns focus to the opener.
+Build stories before wiring to real backends.
+
+**Stories**
+
+- A story is one state of a real screen, as `args` only (no custom `render`, no `useState` wrapper), with server calls injected as `fn()` props. Views built this way need no MSW.
+- Every view a user opens has a paired story file covering: default, loading, empty, error, edge cases. A shared primitive gets its own stories only in a published component library.
+- Keep a worst-case fixture (long unspaced ids, one-letter names, missing fields) and one at the maximum row count.
+- Render every story in CI with the Storybook Vitest addon.
+- Feature flow storyboards use play functions for multi-step demos. A `play` only reaches a state; it never asserts.
+- Story count must not grow with test count.
+
+**MSW (containers only)**
+
+- MSW 3 (Node.js 22+): `http` and `HttpResponse` from `msw/http`, `delay` from `msw/utils/delay`, `onUnhandledFrame` instead of `onUnhandledRequest`.
+- Storybook: `mswLoader()` from `msw-storybook-addon/csf3`; `parameters.msw` is the handler list; `resetMockDb()` in a decorator.
+- `handlers.ts` is the happy path. Errors are overrides applied with `.use()` in a test or `parameters.msw` in a story.
+- Browser-mode tests use `setupWorker()`, reset handlers after each test, and never call `worker.stop()`.
+- Never assert on the request: make the handler reject a bad one as the server would, and assert the UI.
+
+**Component tests**
+
+- Claims live in a `.test.tsx` beside the story, in Vitest browser mode, rendering the component with data from a shared `*.test-data.ts` (`test-data.ts` in a component's own folder).
+- A test never imports its stories: it takes every step itself, and shares providers and MSW handlers with the story as modules both import.
+- Render real children (no `vi.mock` on components; pass props or slots) and make one claim per test.
+- Pending state: pass a promise the test resolves.
+- Count: `expect.poll(() => locator.elements().length)`.
+- Download: spy on `URL.createObjectURL` and read the Blob (`restoreMocks: true`).
+- Next.js: add `define: { 'process.env': {} }` to the browser config.
+- Dialogs: test what a keyboard user gets. Focus moves in on open, Escape closes and returns focus to the opener.
 
 ## React Hook Form + Zod
 

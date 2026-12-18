@@ -74,7 +74,7 @@ Integration tests run production code across a seam. Replace the service beyond 
 This example runs the real `getWeather` function, including `fetch` and response parsing. MSW controls the external provider:
 
 ```typescript
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse } from 'msw/http';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { getWeather, WeatherApiResponse } from './weather-tool';
@@ -86,7 +86,7 @@ const providerResponse = {
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 

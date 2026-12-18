@@ -119,7 +119,7 @@ When sandboxes aren't available, use [MSW](https://mswjs.io/) to intercept HTTP 
 
 ```typescript
 // src/test-utils/msw-handlers.ts
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse } from 'msw/http';
 import { setupServer } from 'msw/node';
 
 export const handlers = [
@@ -131,7 +131,7 @@ export const handlers = [
     const paymentMethod = body.get('payment_method');
     const amount = body.get('amount');
 
-    // Optional: Assert request details (headers, auth, etc.) to verify integration
+    // Answer a bad request as the provider would, so a wrong header fails the test through its result
     // Adjust this check to match your actual auth format
     const authHeader = request.headers.get('authorization');
     if (!authHeader?.startsWith('Bearer sk_test_')) {
@@ -187,7 +187,7 @@ import { createCharge } from './charge-customer';
 
 describe('createCharge (integration)', () => {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: 'error' });
+    server.listen({ onUnhandledFrame: 'error' });
   });
 
   afterEach(() => {
@@ -238,7 +238,7 @@ describe('createCharge (integration)', () => {
 - Works in Node.js and browser (same handlers for both)
 - Type-safe with TypeScript
 - Can override handlers per test
-- You can also assert request payloads/headers inside handlers (e.g., check auth header) to lock down the integration
+- A handler can reject a wrong payload or header as the provider would (a 401 for a bad auth header), which locks down the integration without asserting on requests in the test
 
 **When to use MSW:**
 - Service doesn't have a sandbox
@@ -346,7 +346,7 @@ import prisma from '../db';
 
 describe('processPayment (integration)', () => {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: 'error' });
+    server.listen({ onUnhandledFrame: 'error' });
   });
 
   afterEach(() => {

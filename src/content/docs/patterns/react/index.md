@@ -29,6 +29,7 @@ Each page is one job, so you can hand an agent the page it needs:
 | [React Server Components](./server-components) | deciding what runs on the server |
 | [Tailwind Styling Rules](./styling) | styling a component |
 | [Storybook-First Development](./storybook) | building a component before the API exists |
+| [Stories Show States, Not Components](./storybook-states) | deciding what your Storybook is for |
 | [Testing and MSW](./testing) | writing a React test or setting up MSW |
 | [Accessibility Requirements](./accessibility) | building an interactive control or dialog |
 | [Performance](./performance) | chasing a slow load or a hot re-render |
@@ -44,7 +45,7 @@ Each page is one job, so you can hand an agent the page it needs:
 - **DI for handlers.** Pass typed handlers/deps into components so tests and stories can pass their own. **Rule:** Inject anything that causes side effects (network, navigation, analytics, toasts). Import pure utilities freely.
 - **Split containers from views.** Components that read URL / fetch / subscribe are separated from presentational components. **Rule:** Reusable folders (`components/`, `hooks/`, `queries/`, `lib/`) are framework-import-forbidden. Containers live only at the framework boundary (`app/`, `pages/`, `routes/`).
 - **Error boundaries + Suspense are required.**
-- **Every component has a paired Storybook story.**
+- **Every view a user opens has a paired Storybook story file, one story per state.**
 - **Testing is value-driven.** Write a test where it reduces real risk.
 - **Tailwind default.** Favor composability and consistent UI patterns.
 

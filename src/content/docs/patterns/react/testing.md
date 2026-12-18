@@ -19,7 +19,7 @@ Part of the [React Architecture](../) guide, which is framework-agnostic: Next.j
   - high-risk flows
   - historically flaky/buggy components
 - **E2E tests** for critical user journeys.
-- Prefer story-driven interaction tests for UI behaviors.
+- Stories show states and tests own the claims: see [Storybook-First Development](../storybook#stories-show-states-tests-own-claims).
 
 Avoid low-value tests:
 
@@ -124,12 +124,12 @@ describe('MultiStepForm', () => {
 
 ### MSW: Required for Storybook and Integration Tests
 
-MSW is required: it gives you deterministic stories and tests.
+MSW is required wherever a story or test would otherwise reach the network: it gives you deterministic stories and tests. The examples use MSW 3, which needs Node.js 22 or later: `http` and `HttpResponse` come from `msw/http`, `delay` from `msw/utils/delay`, and `onUnhandledFrame` replaces `onUnhandledRequest`.
 
 | Use Case | MSW Role |
 | -------- | -------- |
 | Storybook (data-fetching stories) | Required. No real network in stories. |
-| Storybook (pure presentational) | Not needed if no fetch occurs. |
+| Storybook (a view that takes data and handlers as props) | Not needed: no fetch occurs. |
 | Integration tests | Required. Simulate edge cases deterministically. |
 | Local dev "mock mode" | Optional but useful for offline/backend-less dev. |
 | Production | Never. |
@@ -138,7 +138,8 @@ MSW is required: it gives you deterministic stories and tests.
 
 ```ts
 // mocks/handlers.ts
-import { http, HttpResponse, delay } from 'msw';
+import { http, HttpResponse } from 'msw/http';
+import { delay } from 'msw/utils/delay';
 import type { User, Product } from '@/types';
 
 // Mock data -use incrementing IDs for deterministic tests
@@ -191,7 +192,8 @@ export const handlers = [
   }),
 ];
 
-// Edge case handlers for testing
+// Overrides, never part of `handlers`: that list stays the happy path.
+// A test applies one with `.use()`, a story with `parameters.msw`.
 export const errorHandlers = {
   serverError: http.get('/api/users', () => {
     return HttpResponse.json({ error: 'Internal error' }, { status: 500 });
@@ -218,7 +220,7 @@ decorators: [(Story) => { resetMockDb(); return Story(); }]
 ```
 
 ```ts
-// mocks/browser.ts -for Storybook
+// mocks/browser.ts -for the browser: Vitest browser-mode tests and local mock mode
 import { setupWorker } from 'msw/browser';
 import { handlers } from './handlers';
 
@@ -226,7 +228,7 @@ export const worker = setupWorker(...handlers);
 ```
 
 ```ts
-// mocks/server.ts -for tests
+// mocks/server.ts -for tests that run in Node
 import { setupServer } from 'msw/node';
 import { handlers } from './handlers';
 
@@ -239,7 +241,7 @@ import { beforeAll, afterEach, afterAll } from 'vitest';
 import { server } from './mocks/server';
 import { resetMockDb } from './mocks/handlers';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();  // Reset to default handlers
   resetMockDb();           // Reset mock data to prevent test leakage
@@ -247,24 +249,131 @@ afterEach(() => {
 afterAll(() => server.close());
 ```
 
+Component tests in Vitest browser mode run in the browser, so they use the worker, not the server. Start it once per test file in the browser project's setup file:
+
+```ts
+// vitest.component.setup.ts
+import { afterEach, beforeAll } from 'vitest';
+import { worker } from './mocks/browser';
+import { resetMockDb } from './mocks/handlers';
+
+// 'bypass': the browser also requests the page's own modules and assets.
+beforeAll(() => worker.start({ onUnhandledFrame: 'bypass', quiet: true }));
+afterEach(() => {
+  worker.resetHandlers(); // drop this test's overrides
+  resetMockDb();
+});
+```
+
+There is no `worker.stop()`: the page gives each test file its own network, so stopping buys nothing. Keep the worker in its own module (`mocks/browser.ts`) and import it from there. Starting a worker that is already started throws.
+
+```tsx
+// UserList.test.tsx
+import { expect, test } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-react';
+import { worker } from '../mocks/browser';
+import { errorHandlers } from '../mocks/handlers';
+import { UserListContainer } from './UserListContainer';
+
+test('a failed load offers a retry', async () => {
+  worker.use(errorHandlers.serverError);
+
+  await render(<UserListContainer />);
+
+  await expect.element(page.getByRole('button', { name: /try again/i })).toBeVisible();
+});
+```
+
+Assert what the user sees, not the request. To check that the app sent the right body, make the handler answer as the server would (a 400 for a missing field) and let the UI assertion fail.
+
+The worker needs `mockServiceWorker.js` served. In a Vite app, add `msw({ mode: 'worker-only' })` from `msw/vite`: it serves the script in development and leaves `setupWorker()` to you. Elsewhere, including Storybook's static directory, copy it once with `npx msw init ./public --save`.
+
+### Component Test Mechanics
+
+Give the browser project its own config file with a `name`, load the app's stylesheet in its setup file so visibility and layout match the app, and set `restoreMocks: true`. Exclude `src/**/*.test.tsx` from the Node config.
+
+A view that takes its server call as a prop needs one helper that fills in the usual props and returns the spy:
+
+```tsx
+// Members.test.tsx
+const renderMembers = async (props: Partial<MembersProps> = {}) => {
+  const initialRows = props.initialRows ?? oneOfEachStatus;
+  const inviteMembers = vi.fn(props.inviteMembers ?? answerFrom(initialRows));
+  await render(<Members locale="en-GB" initialRows={initialRows} {...props} inviteMembers={inviteMembers} />);
+  return { inviteMembers };
+};
+
+// Locators are lazy, so they can sit at module scope.
+const rows = page.getByRole('row');
+const dialog = page.getByRole('dialog', { name: 'Invite members' });
+```
+
+**A pending state.** Return a promise the test resolves, assert the waiting UI, then answer:
+
+```tsx
+test('while an invite is sent its button waits', async () => {
+  let answer: (rows: MemberRow[]) => void = () => {};
+  await renderMembers({ inviteMembers: () => new Promise((resolve) => { answer = resolve; }) });
+
+  await invite('a@example.com');
+
+  await expect.element(dialog.getByRole('button', { name: 'Invite' })).toBeDisabled();
+  answer([]);
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+```
+
+**A count.** `expect.element` takes one locator; poll for a number:
+
+```tsx
+await expect.poll(() => rows.elements().length).toBe(26); // header + 25
+```
+
+**A download.** Keep the Blob and stop the save, then read what would have been written:
+
+```tsx
+test('Download CSV saves the rows the search leaves', async () => {
+  const files: Blob[] = [];
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => {
+    if (file instanceof Blob) files.push(file);
+    return 'blob:members';
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  await renderMembers();
+  await page.getByRole('searchbox').fill('amara');
+
+  await page.getByRole('button', { name: 'Download CSV' }).click();
+
+  await expect.poll(() => files).toHaveLength(1);
+  expect((await files[0].text()).trim().split('\r\n')).toHaveLength(2); // header + 1
+});
+```
+
+**The clipboard.** Grant `clipboard-read` and `clipboard-write` in the provider's `contextOptions`, write with `navigator.clipboard.writeText`, and click the app's Paste button. Paste large input; typing thousands of lines takes many seconds.
+
+**Next.js.** Module-scope reads of `process.env` throw in the browser project. `define: { 'process.env': {} }` in the component config gives it the empty object Next does.
+
 ### Storybook One-Time Setup (preview.ts)
 
-This wiring file gives every story MSW + deterministic resets:
+Add `'msw-storybook-addon'` to `addons` in `.storybook/main.ts`. This wiring file then gives every story MSW + deterministic resets:
 
 ```ts
 // .storybook/preview.ts
 import type { Preview } from '@storybook/react-vite';
-import { initialize, mswLoader } from 'msw-storybook-addon';
+import { mswLoader } from 'msw-storybook-addon/csf3';
+import { setupWorker } from 'msw/browser';
 import { handlers, resetMockDb } from '../src/mocks/handlers';
 
-// Initialize MSW
-initialize({ onUnhandledRequest: 'error' });
-
 const preview: Preview = {
-  loaders: [mswLoader],
-  parameters: {
-    msw: { handlers },
-  },
+  loaders: [
+    // Handlers given to setupWorker() are the initial ones: they survive the reset between stories.
+    mswLoader(async () => {
+      const worker = setupWorker(...handlers);
+      await worker.start({ onUnhandledFrame: 'bypass', quiet: true });
+      return worker;
+    }),
+  ],
   decorators: [
     (Story) => {
       resetMockDb();  // Reset before each story
@@ -276,7 +385,7 @@ const preview: Preview = {
 export default preview;
 ```
 
-Every story now has MSW + deterministic mock state. Individual stories can override handlers via `parameters.msw.handlers` for edge cases.
+Every story now has MSW + deterministic mock state. A story lists its overrides in `parameters.msw`; the loader resets the worker and applies them with `worker.use()`, on top of the happy path. With CSF Next, use `addonMsw()` and a story's `beforeEach({ msw })` instead of the loader and the parameter.
 
 ### Vite: Recommended for Dev Tooling, Not an Architectural Dependency
 

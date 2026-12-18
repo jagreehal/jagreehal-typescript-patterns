@@ -51,7 +51,7 @@ In CI, keep sandbox tests small (smoke-level) and push error-path coverage to MS
 Intercepts HTTP at the network boundary. Works in Node.js and browser. Preferred when no sandbox exists.
 
 ```typescript
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse } from 'msw/http';
 import { setupServer } from 'msw/node';
 
 const server = setupServer(
@@ -65,7 +65,7 @@ const server = setupServer(
 );
 
 // In tests:
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 ```
@@ -129,7 +129,7 @@ const server = setupServer(
     return HttpResponse.json({ ok: true, ts: '1.1' });
   }),
 );
-server.listen({ onUnhandledRequest: 'error' });
+server.listen({ onUnhandledFrame: 'error' });
 ```
 
 - Assert on what reached the provider (the posted message and its content), not on your function's return value.
