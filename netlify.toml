@@ -1,0 +1,15 @@
+# Netlify hosts only the MCP server at /mcp. The docs site deploys to GitHub Pages.
+[build]
+  command = "pnpm test"
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[functions.mcp]
+  included_files = ["src/content/docs/patterns/**/*.md"]
+
+[[redirects]]
+  from = "/"
+  to = "https://jagreehal.github.io/jagreehal-typescript-patterns/"
+  status = 302
