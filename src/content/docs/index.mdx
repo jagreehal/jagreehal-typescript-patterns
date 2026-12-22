@@ -3,7 +3,7 @@ title: TypeScript Patterns
 description: Production-ready patterns for testable, type-safe TypeScript applications
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components';
+import { Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
 
 Production-ready patterns for building **testable**, **type-safe**, and **observable** TypeScript applications.
 
@@ -17,6 +17,13 @@ fn(args, deps)
 - **deps**: Injected collaborators (database, mailer, other functions). The logger and tracer are imported, not injected.
 
 This signature makes each function testable and composable, and puts its dependencies in plain sight.
+
+## Ask your AI assistant
+
+Connect this guide to Claude, Codex, Cursor or VS Code, and ask about any pattern as you work.
+
+<LinkButton href="https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=TypeScript%20Patterns&connectorUrl=https%3A%2F%2Ftypescript-patterns.netlify.app%2Fmcp" icon="external">Add to Claude</LinkButton>
+<LinkButton href="./use-with-ai/" variant="secondary" icon="right-arrow">Other apps and skills</LinkButton>
 
 ## Where to next?
 

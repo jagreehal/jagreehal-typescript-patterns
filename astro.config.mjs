@@ -53,6 +53,7 @@ new MutationObserver(syncOndine).observe(document.documentElement, { attributeFi
         },
       ],
       sidebar: [
+        { label: 'Use with Your AI Assistant', slug: 'use-with-ai' },
         {
           label: 'Core Patterns',
           items: [

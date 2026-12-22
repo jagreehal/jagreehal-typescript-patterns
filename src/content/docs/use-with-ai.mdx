@@ -1,0 +1,99 @@
+---
+title: Use with Your AI Assistant
+description: Add the TypeScript Patterns MCP server to Claude, Claude Code, Codex, Cursor or VS Code, or install the patterns as agent skills.
+---
+
+import { LinkButton, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Ask your assistant how to handle typed errors or test a retry, and it can look up the answer in this guide and link you to the page. It's free, read-only and needs no account.
+
+<LinkButton href="https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=TypeScript%20Patterns&connectorUrl=https%3A%2F%2Ftypescript-patterns.netlify.app%2Fmcp" icon="external">Add to Claude</LinkButton>
+
+## Connect the MCP server
+
+Every client uses the same address:
+
+```text
+https://typescript-patterns.netlify.app/mcp
+```
+
+<Tabs syncKey="mcp-client">
+  <TabItem label="Claude">
+    Works on the web, in the desktop app and on mobile.
+
+    <Steps>
+
+    1. [Open the connector form](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=TypeScript%20Patterns&connectorUrl=https%3A%2F%2Ftypescript-patterns.netlify.app%2Fmcp). The name and address are already filled in.
+
+    2. If you're asked for a sign-in method, choose **No sign-in**. Then select **Add**.
+
+    3. In a chat, open the **+** menu, choose **Connectors** and turn on **TypeScript Patterns**.
+
+    </Steps>
+
+    On Team and Enterprise plans, an owner adds the connector first, then each person connects it.
+  </TabItem>
+  <TabItem label="Claude Code">
+    Run this in your terminal:
+
+    ```bash
+    claude mcp add --transport http --scope user typescript-patterns https://typescript-patterns.netlify.app/mcp
+    ```
+
+    `--scope user` makes it available in all your projects. Use `--scope project` to share it with your team through `.mcp.json`. Check the connection with `/mcp`.
+  </TabItem>
+  <TabItem label="Codex">
+    Run this in your terminal:
+
+    ```bash
+    codex mcp add typescript-patterns --url https://typescript-patterns.netlify.app/mcp
+    ```
+  </TabItem>
+  <TabItem label="Cursor">
+    Add this to `.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` for all projects:
+
+    ```json
+    {
+      "mcpServers": {
+        "typescript-patterns": {
+          "url": "https://typescript-patterns.netlify.app/mcp"
+        }
+      }
+    }
+    ```
+  </TabItem>
+  <TabItem label="VS Code">
+    Open the Command Palette and run **MCP: Add Server**. Choose **HTTP**, paste the address above and name it `typescript-patterns`. When asked where to save it, choose **Copilot Global** to use it in every project.
+  </TabItem>
+</Tabs>
+
+## Try it
+
+Paste one of these into a new chat:
+
+- *Use TypeScript Patterns to show me how to return typed errors instead of throwing.*
+- *What does TypeScript Patterns say about retries and timeouts? Link the pages you used.*
+- *Review this function against TypeScript Patterns' advice on dependencies.*
+
+The server has two tools. `search_patterns` finds pages by keyword, and `get_pattern` reads one in full.
+
+## Or install the skills
+
+Coding agents can also apply the patterns while they write code. The skills are copied into your project, so they work without the server:
+
+```bash
+npx skills add jagreehal/jagreehal-typescript-patterns
+```
+
+Pick from the list, or install one by name:
+
+```bash
+npx skills add jagreehal/jagreehal-typescript-patterns --skill ts-errors
+```
+
+| | MCP server | Skills |
+| --- | --- | --- |
+| **Best for** | Questions and looking things up | Writing and reviewing code |
+| **Works in** | Chat apps and coding agents | Coding agents |
+| **Content** | The full guide | Condensed rules for each topic |
+| **Updates** | Automatic | When you reinstall |
