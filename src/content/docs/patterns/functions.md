@@ -1029,6 +1029,7 @@ export type GetUserValue = GetUserReturn extends { ok: true; value: infer V }
 
 - **Args and Deps**: Always define explicitly before the function (contract-first)
 - **Return types**: Derive for internal helpers, define explicitly for boundary/public APIs
+- **Callers**: Import these types from the function's file. The [`no-imported-type-inference`](../lint#lint-for-discarded-evidence) rule checks this
 
 🚫 **Never** derive `Args` or `Deps` using `Parameters<typeof fn>`; define them explicitly as the contract.
 
