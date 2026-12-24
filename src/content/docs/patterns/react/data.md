@@ -35,6 +35,8 @@ export const userKeys = {
   profile: (id: string) => [...userKeys.detail(id), 'profile'] as const,
 };
 
+export type UserDetailKey = ReturnType<typeof userKeys.detail>;
+
 // Usage
 queryClient.invalidateQueries({ queryKey: userKeys.lists() });  // Invalidate all lists
 queryClient.invalidateQueries({ queryKey: userKeys.detail('123') });  // Invalidate one user
@@ -49,11 +51,11 @@ queryClient.invalidateQueries({ queryKey: userKeys.detail('123') });  // Invalid
 import { useQuery, type UseQueryOptions } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/fetch-json';
 import { type ApiError } from '@/lib/api-error';
-import { userKeys } from './userKeys';
+import { userKeys, type UserDetailKey } from './userKeys';
 import type { User } from '@/types';
 
 type UseUserQueryOptions = Omit<
-  UseQueryOptions<User, ApiError, User, ReturnType<typeof userKeys.detail>>,
+  UseQueryOptions<User, ApiError, User, UserDetailKey>,
   'queryKey' | 'queryFn'
 >;
 

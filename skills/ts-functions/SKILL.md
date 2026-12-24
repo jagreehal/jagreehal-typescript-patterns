@@ -75,6 +75,8 @@ export async function sendWelcomeEmail(
 
 Map infra shapes to domain types at boundaries to prevent DB row leakage.
 
+Export each type from the file that owns the function. Callers import `GetUserReturn` instead of writing `Awaited<ReturnType<typeof getUser>>` (lint rule: `no-imported-type-inference`, see ts-oxlint).
+
 ## Factory Functions and Composition Root
 
 Wire deps once at the boundary using a factory:

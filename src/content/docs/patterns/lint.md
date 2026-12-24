@@ -382,12 +382,12 @@ In each line the type system knew something precise and the code widened it or r
 [auto-anti-slop](https://github.com/jagreehal/auto-anti-slop) is an Oxlint preset that encodes this. It bundles Dillon Mulroy's [anti-slop](https://github.com/dmmulroy/anti-slop) rules (credited in its `NOTICE.md`), turns on the type-aware rules, and adds over 300 of Oxlint's correctness rules with style rules left off. One command sets a project up:
 
 ```bash
-pnpm add -D -E auto-anti-slop oxlint@^1.94.0 tsrs@7.1.0-beta.tsrs4
+pnpm add -D -E auto-anti-slop oxlint@^1.94.0 tsrs@^7.1.0
 pnpm exec auto-anti-slop
 pnpm exec oxlint
 ```
 
-`tsrs` runs the type-aware rules; it only has beta releases, so pin it. Setup writes `oxlint.config.ts` unless you have one. Extend the preset by spreading it, because a key you set replaces the preset's:
+`tsrs` runs the type-aware rules. Setup writes `oxlint.config.ts` unless you have one. Extend the preset by spreading it, because a key you set replaces the preset's:
 
 ```ts
 // oxlint.config.ts
@@ -420,6 +420,7 @@ The rules that map onto this book:
 | `no-runtime-typeof` | `typeof x === 'string'` as a substitute for parsing | [Validation at the Boundary](../validation) |
 | `no-known-value-widening`, `no-chained-type-assertions`, `no-widen-then-assert` | annotating away literal types, laundering casts | [TypeScript Config](../typescript-config) |
 | `require-safety-comment-for-type-assertion` | any `as` without a `// SAFETY: <invariant>` comment | [TypeScript Config](../typescript-config) |
+| `no-imported-type-inference` | `ReturnType<typeof load>` or `z.infer<typeof User>` on a value from another file | [Functions](../functions) |
 | `no-module-mocking` | `vi.mock`, `jest.mock` and friends | [Testing](../testing) |
 | `no-array-filter-map`, `no-reduce-accumulator-copy` | double passes and quadratic reducers | [Performance](../performance) |
 
